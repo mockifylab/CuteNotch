@@ -4,3 +4,4 @@ upstream-isle/
 *.log
 staged-rootfs/usr/bin/
 dist/
+captures/*.png
