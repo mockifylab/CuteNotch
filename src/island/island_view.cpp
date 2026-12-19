@@ -2,7 +2,10 @@
 
 #include "island/island_view.h"
 
+#include <algorithm>
+
 #include "core/metrics.h"
+#include "ui/event.h"
 #include "ui/label.h"
 #include "ui/painter.h"
 
@@ -36,6 +39,15 @@ void IslandView::setShape(const IslandShape &shape)
     requestPaint();
 }
 
+void IslandView::setGlass(double amount)
+{
+    const double clamped = std::clamp(amount, 0.0, 1.0);
+    if (clamped == m_glass)
+        return;
+    m_glass = clamped;
+    requestPaint();
+}
+
 void IslandView::setContentAlpha(double alpha)
 {
     const double clamped = alpha < 0 ? 0 : (alpha > 1 ? 1 : alpha);
@@ -51,8 +63,27 @@ void IslandView::setClock(const std::string &text)
     m_clock->setText(text);
 }
 
-ui::RectF IslandView::contentRect() const
+void IslandView::pointerEnter()
 {
+    if (onEntered)
+        onEntered();
+}
+
+void IslandView::pointerLeave()
+{
+    if (onLeft)
+        onLeft();
+}
+
+void IslandView::pointerRelease(const ui::PointerEvent &event)
+{
+    if (event.button != ui::MouseButton::Left)
+        return;
+    if (onTapped)
+        onTapped();
+}
+
+ui::RectF IslandView::contentRect() const{
     const ui::RectF body = islandBody(m_shape);
     // The signs keep two pixels of clear space to the band's edges; the corners
     // take their own bite out of the ends.
@@ -72,7 +103,10 @@ void IslandView::paint(ui::Painter &painter)
     if (outline.isEmpty())
         return;
 
-    painter.fillPath(outline, material::kBlackFill);
+    // The page's glass is how much of the desktop shows through the same shape. The
+    // blur is the compositor's to draw, so the ink only thins a little: enough for
+    // the blurred image to read, never enough to lose the cut-out silhouette.
+    painter.fillPath(outline, material::kBlackFill.withAlpha(1.0 - 0.28 * m_glass));
 
     // The rim light lives inside the edge only: the outer half of the pen is
     // cut away, so the island keeps a hard silhouette against the desktop.

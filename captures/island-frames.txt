@@ -1,0 +1,25 @@
+band compact settled=yes
+peek settled=yes
+card settled=yes
+band         ink 158x26 r=10.0 shoulder=7.0 pill=no box=158 offset=0
+peek-00      ink 163x27 r=10.2 shoulder=7.1 pill=no box=380 offset=108
+peek-01      ink 304x59 r=14.4 shoulder=10.3 pill=no box=380 offset=38
+peek-02      ink 379x76 r=16.8 shoulder=12.1 pill=no box=380 offset=1
+peek-03      ink 387x78 r=17.6 shoulder=12.7 pill=no box=387 offset=0
+peek-04      ink 382x76 r=18.0 shoulder=13.0 pill=no box=382 offset=0
+peek-05      ink 380x76 r=18.0 shoulder=13.0 pill=no box=380 offset=0
+peek-06      ink 380x76 r=18.0 shoulder=13.0 pill=no box=380 offset=0
+card-00      ink 381x79 r=18.3 shoulder=13.2 pill=no box=420 offset=20
+card-01      ink 406x155 r=25.7 shoulder=17.9 pill=no box=420 offset=7
+card-02      ink 420x195 r=29.9 shoulder=20.7 pill=no box=420 offset=0
+card-03      ink 421x200 r=31.4 shoulder=21.6 pill=no box=421 offset=-0
+card-04      ink 420x197 r=32.0 shoulder=22.0 pill=no box=420 offset=-0
+card-05      ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
+card-06      ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
+shape-compact ink 158x26 r=10.0 shoulder=7.0 pill=no box=158 offset=0
+shape-auto   ink 158x26 r=10.0 shoulder=7.0 pill=no box=158 offset=0
+shape-wide   ink 176x26 r=10.0 shoulder=7.0 pill=no box=176 offset=0
+glass-00     ink 176x26 r=10.0 shoulder=7.0 pill=no box=176 offset=0
+glass-50     ink 176x26 r=10.0 shoulder=7.0 pill=no box=176 offset=0
+glass-100    ink 176x26 r=10.0 shoulder=7.0 pill=no box=176 offset=0
+rest-tab     ink 64x6 r=0.0 shoulder=7.0 pill=no box=64 offset=0
