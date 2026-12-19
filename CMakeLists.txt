@@ -19,7 +19,9 @@ find_package(CutefishToolkit 1.0 REQUIRED)
 
 add_library(isle-core STATIC
     src/core/spring.cpp
-    src/core/island_shape.cpp)
+    src/core/island_shape.cpp
+    src/core/notch_config.cpp
+    src/core/notch_service.cpp)
 target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(isle-core PUBLIC Cutefish::Toolkit)
 target_compile_options(isle-core PRIVATE -Wall -Wextra)
@@ -29,6 +31,13 @@ find_package(GTest REQUIRED)
 
 add_executable(isle-core-tests
     tests/spring_test.cpp
-    tests/island_shape_test.cpp)
+    tests/island_shape_test.cpp
+    tests/notch_config_test.cpp
+    tests/notch_service_test.cpp)
 target_link_libraries(isle-core-tests PRIVATE isle-core Cutefish::Toolkit GTest::gtest_main)
-add_test(NAME core-tests COMMAND isle-core-tests)
+# The service tests talk to a bus of their own, so they run inside one.
+find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session REQUIRED)
+add_test(NAME core-tests
+    COMMAND ${DBUS_RUN_SESSION_EXECUTABLE}
+            --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+            $<TARGET_FILE:isle-core-tests>)
