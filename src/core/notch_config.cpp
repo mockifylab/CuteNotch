@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -49,8 +50,9 @@ NotchConfig::NotchConfig()
 {
 }
 
-NotchConfig::NotchConfig(std::string path)
+NotchConfig::NotchConfig(std::string path, std::string vendor)
     : m_path(std::move(path))
+    , m_vendor(std::move(vendor))
 {
     reload();
 }
@@ -66,8 +68,17 @@ bool NotchConfig::followChanges()
 
 NotchConfig::Values NotchConfig::read() const
 {
-    const cutefish::base::Settings file(m_path);
     Values came;
+    // The packaged defaults first, then the user's file over them, so a vendor
+    // can retune the island and a person's choice still decides.
+    if (!m_vendor.empty() && std::filesystem::exists(m_vendor))
+        apply(cutefish::base::Settings(m_vendor), came);
+    apply(cutefish::base::Settings(m_path), came);
+    return came;
+}
+
+void NotchConfig::apply(const cutefish::base::Settings &file, Values &came)
+{
     // Each value is taken only as its own kind and within its own bounds, so a
     // hand edit that reads as nothing sensible leaves the default in place.
     came.enabled = file.boolValue(key("enabled"), came.enabled);
@@ -93,7 +104,6 @@ NotchConfig::Values NotchConfig::read() const
     const int64_t days = file.intValue(key("shelfDays"), came.shelfDays);
     if (days >= kLeastShelfDays && days <= kMostShelfDays)
         came.shelfDays = int(days);
-    return came;
 }
 
 void NotchConfig::reload()

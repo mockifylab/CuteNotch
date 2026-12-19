@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Starts the notch with the session. It is shipped disabled: the autostart entry
+# under /etc/xdg/autostart is what runs it by default, because that is how the
+# rest of the desktop's helpers come up. Enable this instead with
+# systemctl --user enable --now cutefish-isle-notch.service
+
+[Unit]
+Description=Isle Notch dynamic island
+PartOf=graphical-session.target
+After=graphical-session.target
+# A second notch finds the bus name taken and leaves, so starting both is only
+# a wasted process, not two islands.
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/isle-notch
+Restart=on-failure
+RestartSec=2
+# The island's place comes from a descriptor the session passes, which a service
+# started outside the session's own handoff does not have. Without one the notch
+# serves its settings and draws nothing rather than drawing in the wrong layer.
+Environment=HOME=%h
+
+[Install]
+WantedBy=graphical-session.target

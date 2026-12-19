@@ -1,0 +1,17 @@
+Package: cutefish-isle-notch
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Aasif <aasif@localhost>
+Installed-Size: @SIZE@
+Depends: libc6, cutefish-toolkit (>= 1.0)
+Section: x11
+Priority: optional
+Description: A dynamic island for the Cutefish desktop
+ The island along the top edge of the screen, after the Isle Notch design. The
+ closed band is the menu bar's height and carries the clock; hover peeks, a tap
+ opens the card, and the card holds what the notch was told to show.
+ .
+ Its settings are served over the session bus as org.cutefish.Notch1, which is
+ what the Settings app's Notch page writes to. The island is drawn on the shell
+ socket the session hands over; without one the notch still serves its settings
+ and draws nothing rather than drawing in the wrong layer.

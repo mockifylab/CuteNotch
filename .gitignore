@@ -2,3 +2,5 @@ build/
 staged-rootfs/**/*.bin
 upstream-isle/
 *.log
+staged-rootfs/usr/bin/
+dist/

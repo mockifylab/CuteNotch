@@ -7,6 +7,10 @@
 #include "base/file_watcher.h"
 #include "base/signal.h"
 
+namespace cutefish::base {
+class Settings;
+}
+
 namespace cutefish::isle {
 
 // The notch's own settings, in the file the settings window writes and this
@@ -39,8 +43,9 @@ public:
     // The file the notch keeps its settings in.
     NotchConfig();
     // A file of the caller's, which is how a test stays out of the home
-    // directory.
-    explicit NotchConfig(std::string path);
+    // directory. `vendor` is where the packaged defaults are; the caller's file
+    // wins over it, and an empty path reads none.
+    explicit NotchConfig(std::string path, std::string vendor = kVendorDefaults);
 
     const std::string &path() const { return m_path; }
     const Values &values() const { return m_values; }
@@ -98,15 +103,23 @@ public:
     static constexpr int kLeastShelfDays = 1;
     static constexpr int kMostShelfDays = 30;
 
+    // Where the packaged defaults live, so the desktop can retune the island
+    // without writing into anyone's home directory.
+    static constexpr const char *kVendorDefaults =
+            "/usr/share/cutefish/isle-notch/defaults.conf";
+
 private:
     // The file's key for a setting's name: "Island/expandedWidth".
     static std::string key(const std::string &name);
 
     // What the file says now, with the defaults where it says nothing usable.
     Values read() const;
+    // Takes what one file says, as its own kinds and within their bounds.
+    static void apply(const cutefish::base::Settings &file, Values &came);
     void write(const std::string &name, const std::string &value);
 
     std::string m_path;
+    std::string m_vendor;
     cutefish::base::FileWatch m_watch;
     Values m_values;
 };

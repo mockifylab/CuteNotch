@@ -31,6 +31,7 @@ struct Scratch
     ~Scratch()
     {
         std::remove(path.c_str());
+        std::remove(vendorPath().c_str());
         ::rmdir(directory.c_str());
     }
 
@@ -39,6 +40,17 @@ struct Scratch
     {
         std::ofstream out(path);
         out << text;
+    }
+
+    void write(const std::string &at, const std::string &text) const
+    {
+        std::ofstream out(at);
+        out << text;
+    }
+
+    std::string vendorPath() const
+    {
+        return directory + "/defaults.conf";
     }
 
     std::string holds() const
@@ -58,7 +70,7 @@ struct Scratch
 TEST(NotchConfig, WhatTheFileDoesNotSayIsTheDefault)
 {
     Scratch where;
-    const NotchConfig config(where.path);
+    const NotchConfig config(where.path, {});
     EXPECT_TRUE(config.enabled());
     EXPECT_EQ(config.shape(), "auto");
     EXPECT_EQ(config.expandedWidth(), 420);
@@ -72,6 +84,30 @@ TEST(NotchConfig, WhatTheFileDoesNotSayIsTheDefault)
     EXPECT_TRUE(config.indicator());
     EXPECT_TRUE(config.shelf());
     EXPECT_EQ(config.shelfDays(), 7);
+}
+
+TEST(NotchConfig, ThePackagedDefaultsComeUnderTheUserFile)
+{
+    Scratch where;
+    where.write(where.vendorPath(), "[Island]\nglass=0.4\nshape=wide\nexpandedWidth=560\n");
+    where.overwrite("[Island]\nexpandedWidth=380\n");
+    const NotchConfig config(where.path, where.vendorPath());
+    // The vendor's for what nobody chose, the user's for what they did, the
+    // built-in for what neither mentioned.
+    EXPECT_DOUBLE_EQ(config.glass(), 0.4);
+    EXPECT_EQ(config.shape(), "wide");
+    EXPECT_EQ(config.expandedWidth(), 380);
+    EXPECT_EQ(config.shelfDays(), 7);
+}
+
+TEST(NotchConfig, APackagedDefaultThatDoesNotFitIsNotUsed)
+{
+    Scratch where;
+    where.write(where.vendorPath(), "[Island]\nexpandedWidth=9999\nshape=round\nglass=0.4\n");
+    const NotchConfig config(where.path, where.vendorPath());
+    EXPECT_EQ(config.expandedWidth(), 420);
+    EXPECT_EQ(config.shape(), "auto");
+    EXPECT_DOUBLE_EQ(config.glass(), 0.4);
 }
 
 TEST(NotchConfig, ASetterLeavesTheValueInTheFile)
