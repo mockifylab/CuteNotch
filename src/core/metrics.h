@@ -150,6 +150,8 @@ inline constexpr double kAmPm = 12.8;
 inline constexpr double kDate = 16;
 inline constexpr double kCountdown = 13.5;
 inline constexpr double kSong = 13.5;
+// The card's times: small, tabular, and dimmer than the track they belong to.
+inline constexpr double kTime = 10.5;
 inline constexpr double kPeekTitle = 14;
 inline constexpr double kPeekSubtitle = 12;
 inline constexpr double kPeekValue = 18;
@@ -172,6 +174,14 @@ inline constexpr double kExpandedInset = 20;
 inline constexpr double kCardWidth = 152;
 inline constexpr double kCardGap = 8;
 inline constexpr double kCardRadius = 12;
+
+// The card's music: the cover's box and corner, the gap to its text, and the
+// rule the track rides.
+inline constexpr double kCover = 62;
+inline constexpr double kCoverRadius = 12;
+inline constexpr double kCoverGap = 12;
+inline constexpr double kProgress = 3;
+inline constexpr double kProgressGap = 8;
 
 } // namespace layout
 

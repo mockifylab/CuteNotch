@@ -16,6 +16,9 @@ card-03      ink 421x200 r=31.4 shoulder=21.6 pill=no box=421 offset=-0
 card-04      ink 420x197 r=32.0 shoulder=22.0 pill=no box=420 offset=-0
 card-05      ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
 card-06      ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
+media-card   ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
+media-no-art ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
+media-long   ink 420x196 r=32.0 shoulder=22.0 pill=no box=420 offset=0
 shape-compact ink 158x26 r=10.0 shoulder=7.0 pill=no box=158 offset=0
 shape-auto   ink 158x26 r=10.0 shoulder=7.0 pill=no box=158 offset=0
 shape-wide   ink 176x26 r=10.0 shoulder=7.0 pill=no box=176 offset=0

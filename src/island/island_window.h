@@ -8,6 +8,7 @@
 #include "base/signal.h"
 #include "base/timer.h"
 #include "core/island_layout.h"
+#include "core/media_watcher.h"
 #include "core/notch_config.h"
 #include "core/notch_service.h"
 #include "ui/window.h"
@@ -55,6 +56,8 @@ public:
 private:
     // What the page changed, taken as the island's own bounds and material.
     void applySettings();
+    // Listens to the players, or stops: the page's media switch decides both.
+    void followMedia();
     void setState(IslandState state);
     // One frame of spring motion; ends the timer once the shape has landed.
     void tick();
@@ -71,6 +74,10 @@ private:
     base::Timer m_frame;
     base::Timer m_dwell;
     cutefish::base::Subscription m_follow;
+
+    // The music, while the page says the island may show it.
+    std::unique_ptr<MediaWatcher> m_media;
+    cutefish::base::Subscription m_mediaChanged;
 
     ui::SizeF m_box {0, 0};
     bool m_hidden = false;

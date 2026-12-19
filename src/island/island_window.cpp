@@ -35,6 +35,7 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service, ui::Trust
     m_follow = config.changed.connect([this](std::string) { applySettings(); });
 
     m_frame.onTimeout = [this] { tick(); };
+    followMedia();
 }
 
 IslandWindow::~IslandWindow()
@@ -42,6 +43,8 @@ IslandWindow::~IslandWindow()
     m_frame.stop();
     m_dwell.stop();
     m_follow.reset();
+    m_mediaChanged.reset();
+    m_media.reset();
     m_view = nullptr;
     m_window.reset();
 }
@@ -83,6 +86,7 @@ bool IslandWindow::open(const std::string &outputName)
     m_box = m_layout.box();
     m_window->resize(m_box);
     commit();
+    followMedia();
     m_window->show();
     m_window->setInputTransparent(m_hidden);
     m_window->setOpacity(m_hidden ? 0.0 : 1.0);
@@ -140,6 +144,34 @@ void IslandWindow::applySettings()
         // Off is off: nothing to see, and the pointer goes through to the bar.
         m_window->setInputTransparent(m_hidden);
     }
+    followMedia();
+}
+
+// The page's media switch decides whether the island listens to the players at
+// all: off leaves the card to the clock.
+void IslandWindow::followMedia()
+{
+    if (!m_config.media()) {
+        m_mediaChanged.reset();
+        m_media.reset();
+        if (m_view)
+            m_view->setNowPlaying({});
+        return;
+    }
+    if (m_media)
+        return;
+    m_media = std::make_unique<MediaWatcher>();
+    if (!m_media->start()) {
+        // No session bus to listen on: the card stays on the clock.
+        m_media.reset();
+        return;
+    }
+    m_mediaChanged = m_media->changed.connect([this] {
+        if (m_view)
+            m_view->setNowPlaying(m_media->current());
+    });
+    if (m_view)
+        m_view->setNowPlaying(m_media->current());
 }
 
 void IslandWindow::setState(IslandState state)

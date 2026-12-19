@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -109,6 +110,40 @@ Frame shoot(ui::Window &window, isle::IslandView &view, const isle::IslandLayout
     return frame;
 }
 
+// A cover the card can load from disk, so the file:// path the watcher reports is
+// the one the ink reads.
+std::string writeCover(const std::string &directory)
+{
+    const int side = 300;
+    ui::Image art(side, side);
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const uint32_t r = uint32_t(28 + 92 * x / side);
+            const uint32_t g = uint32_t(20 + 40 * y / side);
+            const uint32_t b = uint32_t(64 + 150 * (side - y) / side);
+            art.bits()[size_t(y) * side + x] = 0xffu << 24 | r << 16 | g << 8 | b;
+        }
+    }
+    const std::string path = std::filesystem::absolute(directory + "/cover.png").string();
+    return art.savePng(path) ? "file://" + path : std::string();
+}
+
+isle::NowPlaying track(const std::string &artUri, const std::string &title, const std::string &artist)
+{
+    isle::NowPlaying came;
+    came.valid = true;
+    came.playing = true;
+    came.player = "VLC";
+    came.title = title;
+    came.artist = artist;
+    came.album = "Night Shift";
+    came.artUri = artUri;
+    // 4:14 long, a third of the way in.
+    came.lengthUs = 254'000'000;
+    came.positionUs = 88'000'000;
+    return came;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -152,6 +187,11 @@ int main(int argc, char **argv)
     frames.push_back(shoot(window, view, layout, "band", values.glass));
     dump += "band compact settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
 
+    // The music the watcher reports: the card shows it, while the band and the
+    // peek are too short for the block and keep the clock.
+    const std::string art = writeCover(directory);
+    view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
+
     const std::pair<const char *, isle::IslandState> moves[] = {
         {"peek", isle::IslandState::Peek},
         {"card", isle::IslandState::Expanded},
@@ -172,6 +212,16 @@ int main(int argc, char **argv)
         }
         dump += std::string(prefix) + " settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
     }
+
+    // The card's music at rest: the cover, a track with no art at all, and one
+    // whose title is too long for the column.
+    frames.push_back(shoot(window, view, layout, "media-card", values.glass));
+    view.setNowPlaying(track("", "Midnight Patrol", "The Isles"));
+    frames.push_back(shoot(window, view, layout, "media-no-art", values.glass));
+    view.setNowPlaying(track(art, "A Title Far Too Long For This Card To Hold",
+                             "An Artist With A Long Name As Well"));
+    frames.push_back(shoot(window, view, layout, "media-long", values.glass));
+    view.setNowPlaying({});
 
     // The three idle shapes and the glass slider's ends, at rest.
     for (const char *shape : {"compact", "auto", "wide"}) {
@@ -231,6 +281,16 @@ int main(int argc, char **argv)
         blend(sheet, frame.ink, (kStripWidth - frame.ink.width()) / 2, top);
     }
     const bool sheetSaved = sheet.savePng(directory + "/island-sheet.png");
+
+    // The media card at full size over the backdrop, for reading the ink without
+    // zooming into the strip.
+    for (const Frame &frame : frames) {
+        if (!frame.name.starts_with("media-") || frame.ink.isNull())
+            continue;
+        ui::Image over = wallpaperOrFallback(wallpaper, kStripWidth, rowHeight);
+        blend(over, frame.ink, (kStripWidth - frame.ink.width()) / 2, 0);
+        over.savePng(directory + "/" + frame.name + "-over.png");
+    }
 
     if (FILE *file = fopen((directory + "/island-frames.txt").c_str(), "w")) {
         fputs(dump.c_str(), file);
