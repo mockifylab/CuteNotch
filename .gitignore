@@ -1,0 +1,4 @@
+build/
+staged-rootfs/**/*.bin
+upstream-isle/
+*.log

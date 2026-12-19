@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-3-Clause
+
+cmake_minimum_required(VERSION 3.22)
+
+project(isle-notch
+    VERSION 0.1.0
+    DESCRIPTION "A Dynamic Island for Cutefish, after the Isle Notch design"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_INCLUDE_CURRENT_DIR OFF)
+
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+find_package(CutefishToolkit 1.0 REQUIRED)
+
+add_library(isle-core STATIC
+    src/core/spring.cpp
+    src/core/island_shape.cpp)
+target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(isle-core PUBLIC Cutefish::Toolkit)
+target_compile_options(isle-core PRIVATE -Wall -Wextra)
+
+enable_testing()
+find_package(GTest REQUIRED)
+
+add_executable(isle-core-tests
+    tests/spring_test.cpp
+    tests/island_shape_test.cpp)
+target_link_libraries(isle-core-tests PRIVATE isle-core Cutefish::Toolkit GTest::gtest_main)
+add_test(NAME core-tests COMMAND isle-core-tests)
