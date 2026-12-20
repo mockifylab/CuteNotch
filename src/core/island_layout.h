@@ -65,7 +65,9 @@ public:
     IslandShape shape() const;
     // The window's box: the room the state being aimed at needs, with the headroom
     // the spring's overshoot runs into on top. It moves when the state does and not
-    // every frame after that, which is what keeps a configure out of the animation.
+    // every frame after that, which is what keeps a configure out of the animation. For
+    // a card it is the widest page's room, so a tab change moves the ink and not the
+    // surface under it.
     ui::SizeF box() const;
     // Where that box sits, in the compositor's global coordinates: flush with the
     // output's top edge and centred across it.
@@ -89,6 +91,9 @@ public:
 
 private:
     double idleWidth() const;
+    // The card's width for a page's share, floored by what the strip needs and capped
+    // by what the screen has left beside it.
+    double expandedWidthFor(double share) const;
     double widthFor(IslandState state) const;
     double heightFor(IslandState state) const;
     double radiusFor(IslandState state) const;

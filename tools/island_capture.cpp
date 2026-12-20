@@ -246,9 +246,14 @@ int main(int argc, char **argv)
     frames.push_back(shoot(window, view, layout, "media-long", held));
     view.setNowPlaying({});
     frames.push_back(shoot(window, view, layout, "media-none", held));
+    // The record is back for the pages, which are judged with a track on the machine
+    // rather than with the card's own empty state.
+    view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
 
     // One frame per page, so each can be set against its own screenshot. The card
-    // is already landed, so only the page changes.
+    // is already landed, so only the page changes — and a page changes the ink's width
+    // as well, which is what the window aims its springs at when a tab is picked. The
+    // room stays the one the card opened with.
     const std::pair<const char *, isle::Tab> pages[] = {
         {"tab-music", isle::Tab::Music},
         {"tab-notifications", isle::Tab::Notifications},
@@ -259,10 +264,13 @@ int main(int argc, char **argv)
         {"tab-system", isle::Tab::System},
     };
     for (const auto &[name, tab] : pages) {
+        layout.setCardExtent(isle::state::cardWidthShare(size_t(tab)));
+        layout.snap();
         view.setTab(tab);
         frames.push_back(shoot(window, view, layout, name, held));
     }
     view.setTab(isle::Tab::Music);
+    layout.setCardExtent(isle::state::cardWidthShare(0));
     view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
 
     // The way back, frame by frame: the close judged against the open it reverses.

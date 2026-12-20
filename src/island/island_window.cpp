@@ -468,9 +468,7 @@ void IslandWindow::followMedia()
 // the design's own, in the order of the strip.
 void IslandWindow::setCardExtent(Tab picked)
 {
-    const size_t count = sizeof(state::kCardWidthShares) / sizeof(state::kCardWidthShares[0]);
-    const size_t which = size_t(picked);
-    m_layout.setCardExtent(state::kCardWidthShares[which < count ? which : count - 1]);
+    m_layout.setCardExtent(state::cardWidthShare(size_t(picked)));
 }
 
 void IslandWindow::setState(IslandState state)

@@ -227,6 +227,10 @@ private:
     // Where the card's parts are, in the view's own coordinates.
     ui::RectF body() const;
     double scale() const;
+    // The strip's own measure, which no page changes: the tiles, their icons, their
+    // gaps and the machine's cluster are struck at the card's width rather than at the
+    // width the page happens to take.
+    double stripScale() const;
     ui::RectF stripBox() const;
     ui::RectF pageBox() const;
     ui::RectF grownBox(const ui::RectF &box) const;
@@ -241,7 +245,6 @@ private:
     NowPlaying m_media;
     Telemetry m_telemetry;
     ui::Image m_cover;
-    std::optional<ui::Color> m_accent;
     std::vector<double> m_wave;
     std::optional<std::string> m_coverLoadedFor;
 

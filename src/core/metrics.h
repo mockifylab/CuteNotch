@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstddef>
+
 #include "ui/geometry.h"
 
 namespace cutefish::isle {
@@ -45,19 +47,33 @@ namespace state {
 // it is asked to be.
 // How much of the page's expanded width each page takes, in the order of the
 // card's strip. The height is not in this table: the card is as tall in every page
-// as the width the settings asked for, so a tab change moves the sides only. A page that runs wide — the shelf's cards, a notification's
-// sentence — asks for more than the ring, which is round and needs none. The
-// heights are left alone: the card is as tall as the design has it, whatever page
-// is in it, so a tab change morphs the width and nothing else.
+// as the width the settings asked for, so a tab change moves the sides only.
+//
+// None of them runs narrower than kLeastCardShare, which is set in the layout rather
+// than here: the strip's row of tiles and the machine's cluster are struck at one
+// measure in every page, and a page narrower than that row would have to cut it off.
 inline constexpr double kCardWidthShares[] = {
     1.00, // Music: the record and its words, laid along the card
-    1.03, // Notifications: a sender, a sentence and a time on one line
-    0.92, // Focus: the ring, which needs no width to hold it
+    1.04, // Notifications: a sender, a sentence and a time on one line
+    0.97, // Focus: the ring, which needs no width to hold it
     1.00, // Reminders: the design's own box
     1.06, // Shelf: the row of cards, which runs further than it stands
-    0.97, // Calendar: seven columns of days
-    0.88, // System: a gauge and its meters, the least of the pages
+    1.00, // Calendar: seven columns of days
+    1.06, // System: a gauge and its meters, which read better spread out
 };
+
+// The narrowest a page may be, as a share of the page's expanded width: what the
+// strip's own row measures across at the card's design width.
+inline constexpr double kLeastCardShare = 0.97;
+
+// What a page asks for, by its place in the strip's row of tiles. The window aims the
+// springs at it and the card's own ink is measured against it, so the two can never
+// disagree about how wide a page is.
+inline constexpr double cardWidthShare(size_t which)
+{
+    constexpr size_t count = sizeof(kCardWidthShares) / sizeof(kCardWidthShares[0]);
+    return kCardWidthShares[which < count ? which : count - 1];
+}
 
 inline constexpr double kCardWidthOfScreen = 0.533;
 inline constexpr double kCardAspect = 0.329;
@@ -107,7 +123,9 @@ inline constexpr double kTileRadius = 12;
 // How far the active tile's icon sits from its own edges.
 inline constexpr double kPillPad = 13;
 inline constexpr double kPillIconGap = 9;
-inline constexpr double kPillLabelSize = 19;
+// The word in the tile the page is on. It rides the icon rather than leading it, so it
+// is the quietest thing in the strip that still has to be read.
+inline constexpr double kPillLabelSize = 16;
 // How much white the tab the page is on carries: the pill is a lightening of the
 // housing rather than a colour of its own. On the housing's black it has to be enough
 // to see the tile's whole outline, not just the icon in it.
@@ -119,10 +137,9 @@ inline constexpr double kActivePill = 0.20;
 inline constexpr double kRowFill = 0.07;
 inline constexpr double kRuleAlpha = 0.06;
 
-// The right-hand cluster: the little equaliser, the assistant spark, the date,
-// the time and the gear, in that order, running back from the card's edge.
+// The right-hand cluster: the little equaliser, the date, the time and the gear, in
+// that order, running back from the card's edge.
 inline constexpr double kGearSize = 20;
-inline constexpr double kSparkSize = 18;
 inline constexpr double kMeterWidth = 21;
 inline constexpr double kMeterHeight = 17;
 inline constexpr double kMeterBars = 4;
@@ -270,7 +287,9 @@ inline constexpr double kInnerBorderAlpha = 0.08;
 // floor, and the two concave shoulders where the housing curves out to meet the
 // screen. The line along the top is left out because that line is the display's own
 // edge rather than one the housing has, and nothing spills inward from the hairline.
-inline constexpr double kEdgeLineWidth = 1.4;
+// One pixel, the same as the housing's own edge: the card is lit by a line, not by a
+// bloom, and anything heavier reads as a glow on the desktop rather than as an edge.
+inline constexpr double kEdgeLineWidth = 1.0;
 inline constexpr double kEdgeLineAlpha = 0.42;
 
 } // namespace material

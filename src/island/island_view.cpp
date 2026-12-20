@@ -90,47 +90,6 @@ ui::Image roundedCover(const ui::Image &came, int side, double radius)
     return box;
 }
 
-// The record's own colour, out of its cover: the most saturated part of the picture,
-// which is what the card's accent marks are struck with. The housing itself stays
-// black. A cover washed to grey, or too dark to light anything, gives nothing back.
-std::optional<ui::Color> ambientOf(const ui::Image &came)
-{
-    if (came.isNull() || came.width() <= 0)
-        return {};
-    const uint32_t *words = came.bits();
-    const int step = std::max(1, std::min(came.width(), came.height()) / 48);
-    double r = 0, g = 0, b = 0, total = 0;
-    for (int y = 0; y < came.height(); y += step) {
-        for (int x = 0; x < came.width(); x += step) {
-            const uint32_t word = words[size_t(y) * came.width() + x];
-            const double cr = channelOf(word, 16), cg = channelOf(word, 8), cb = channelOf(word, 0);
-            const double hi = std::max({cr, cg, cb});
-            const double lo = std::min({cr, cg, cb});
-            const double sat = hi <= 1.0 ? 0.0 : (hi - lo) / hi;
-            const double weight = sat * sat * std::max(0.15, hi / 255.0);
-            r += cr * weight;
-            g += cg * weight;
-            b += cb * weight;
-            total += weight;
-        }
-    }
-    if (total <= 0.001)
-        return {};
-    r /= total;
-    g /= total;
-    b /= total;
-    const double hi = std::max({r, g, b});
-    const double lo = std::min({r, g, b});
-    if (hi < 40.0 || (hi - lo) / std::max(1.0, hi) < 0.18)
-        return {};
-    // The wash is a light sitting on black, so lift it clear of it without moving
-    // its hue. What the card draws with is this at a fraction, which is what keeps
-    // its text readable whatever the record's cover happens to be.
-    const double lift = std::min(1.0, 214.0 / hi);
-    const auto byte = [](double one) { return uint8_t(std::clamp(std::lround(one), 0L, 255L)); };
-    return ui::Color {byte(r * lift), byte(g * lift), byte(b * lift), 255};
-}
-
 // The track's shape, one height per slice of the wave, out of the same picture:
 // how much the light moves from column to column across each slice. MPRIS says
 // nothing about the audio, so this is the record's own outline rather than a
@@ -415,18 +374,20 @@ ui::RectF IslandView::body() const
 // pixel counts.
 double IslandView::scale() const
 {
-    // Measured against the card the page asked for, not the card mid-morph: the icons
-    // are the same size in every page, and only the rectangle moves to meet the next
-    // one.
+    // Measured against the width this page asked for, not the card's own: a page given
+    // more of the screen gets it in its content as well as in its margins, or widening it
+    // would only add black beside the same layout. The strip is not measured this way,
+    // because its tiles are the same in every page.
     //
-    // While the card is coming in or going back, though, that room is a promise rather
-    // than a fact. The housing is narrower than it, and a strip laid out for the full
-    // width runs its tabs into the machine's cluster and past the ink's own box. So the
-    // measure is the smaller of the two: the housing while it is still the narrower, and
-    // the room the page asked for from the moment the housing can hold it.
-    const double here = m_shape.size.width;
-    const double room = m_room > 0 ? m_room : here;
-    const double across = std::min(here, room);
+    // While the card is coming in or going back, though, that width is a promise rather
+    // than a fact. The housing is narrower than it, and a page laid out for the full
+    // width runs its content past the ink's own box. So the measure is the smaller of the
+    // two: the housing while it is still the narrower, and the page's own width from the
+    // moment the housing can hold it.
+    const double room = m_room > 0 ? m_room : m_shape.size.width;
+    const double target = room
+            * std::max(state::cardWidthShare(size_t(m_tab)), state::kLeastCardShare);
+    const double across = m_content >= 1.0 ? target : std::min(target, m_shape.size.width);
     return across > 0 ? across / card::kDesignWidth : 1.0;
 }
 
@@ -437,17 +398,35 @@ void IslandView::setRoom(double width)
     requestPaint();
 }
 
+// The strip is struck at the card's own measure rather than at the page's, so a tab
+// change moves the rectangle's sides and leaves the tiles, their icons and the gaps
+// between them exactly where they were. The row is the one thing the seven pages have in
+// common, and a row that grew and shrank with each of them reads as seven strips.
+//
+// Mid-morph the housing is narrower than the measure, and ink hung past the silhouette
+// is cut off on screen rather than drawn over the desktop; following the housing on the
+// way in and the way back is what makes the row travel with the shape instead of being
+// revealed by it.
+double IslandView::stripScale() const
+{
+    const double room = m_room > 0 ? m_room : m_shape.size.width;
+    const double across = m_content >= 1.0 ? room : std::min(room, m_shape.size.width);
+    return across > 0 ? across / card::kDesignWidth : 1.0;
+}
+
 ui::RectF IslandView::stripBox() const
 {
     const ui::RectF here = body();
-    return {here.x, 0, here.width, card::kStripHeight * scale()};
+    return {here.x, 0, here.width, card::kStripHeight * stripScale()};
 }
 
 ui::RectF IslandView::pageBox() const
 {
     const ui::RectF here = body();
     const double s = scale();
-    const double top = (card::kStripHeight + card::kContentTopGap) * s;
+    // The page begins under the strip's line, which belongs to the strip's measure and
+    // not to the page's, so a tab change moves the page's sides without moving its top.
+    const double top = (card::kStripHeight + card::kContentTopGap) * stripScale();
     const double bottom = std::max(top, here.height - card::kContentBottomPad * s);
     return {here.x + card::kInset * s, top, std::max(0.0, here.width - 2 * card::kInset * s),
             std::max(0.0, bottom - top)};
@@ -576,7 +555,9 @@ void IslandView::build()
 void IslandView::buildStrip()
 {
     const ui::RectF here = grownBox(body());
-    const double s = scale();
+    // The row's own measure, which no page changes: the tiles and the cluster keep their
+    // size and their gaps when the card's sides move.
+    const double s = stripScale();
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
     const double mid = here.y + card::kStripHeight * s * 0.5;
@@ -644,13 +625,10 @@ void IslandView::buildStrip()
         right -= wide + card::kClusterGap * s;
     }
 
-    const double spark = card::kSparkSize * s;
-    mark(Glyph::Spark, {right - spark, mid - spark / 2, spark, spark},
-         m_accent ? m_accent->withAlpha(0.9 * came) : lit.withAlpha(0.5 * came), 1.6);
-    right -= spark + card::kClusterGap * s;
-
     // The equaliser, which is the record's own shape rather than a beating clock:
-    // four bars out of the wave, spread along it.
+    // four bars out of the wave, spread along it. Nothing of the assistant's sits in the
+    // strip: the star was the only mark there that did not say something about the
+    // machine or the record, and it crowded the day it stood beside.
     const double meterW = card::kMeterWidth * s;
     const double meterH = card::kMeterHeight * s;
     const ui::RectF meter {right - meterW, mid - meterH / 2, meterW, meterH};
@@ -1094,23 +1072,24 @@ void IslandView::buildSystem()
     // that ran to the card's floor would put the network's name through a slider.
     const double wide = std::min(page.width * 0.4, card::kStepperWidth * s * 1.2);
     const double x = page.right() - wide;
-    const double rowH = std::min(card::kStepperHeight * s, room * 0.3);
-    const double first = top + room * 0.08;
-    const double netRow = rowH * 0.9;
-    const double netTop = top + room - netRow;
     const bool holds = m_telemetry.battery >= 0;
-    // Spread apart rather than stacked: two lines that have the room to be one at the
-    // top of the column and one above the network's read the better for it.
-    const double step = std::max(rowH * 1.4, netTop - first - rowH);
-    buildMeter("Memory", m_telemetry.memory, {x, first, wide, rowH}, s, came);
+    // Struck from what the room has left rather than from the design's own row, and
+    // spread by what is over once they are: three lines that each take a third of it
+    // cannot reach past its floor into the rails, however short the card is.
+    const double rows = holds ? 3.0 : 2.0;
+    const double rowH = std::min(card::kStepperHeight * s, room / rows);
+    const double step = rows > 1.0 ? std::min(rowH * 1.4, (room - rowH) / (rows - 1.0)) : 0.0;
+    buildMeter("Memory", m_telemetry.memory, {x, top, wide, rowH}, s, came);
     if (holds)
         buildMeter(m_telemetry.charging ? "Charging" : "Battery",
                    std::clamp(double(m_telemetry.battery) / 100.0, 0.0, 1.0),
-                   {x, first + step, wide, rowH}, s, came);
+                   {x, top + step, wide, rowH}, s, came);
     const std::string net = m_telemetry.network.empty() ? "No network" : m_telemetry.network;
-    mark(Glyph::Link, {x, netTop + netRow * 0.25, netRow * 0.55, netRow * 0.55},
+    const double netTop = top + (rows - 1.0) * step;
+    const double sign = rowH * 0.55;
+    mark(Glyph::Link, {x, netTop + (rowH - sign) / 2, sign, sign},
          lit.withAlpha(0.4 * came), 1.7);
-    put(net, {x + netRow * 0.85, netTop, wide - netRow * 0.85, netRow},
+    put(net, {x + sign + rowH * 0.3, netTop, wide - sign - rowH * 0.3, rowH},
         card::kArtistSize * s, 500, lit.withAlpha(0.45 * came), false, true);
 
     if (!band)
@@ -1129,12 +1108,20 @@ void IslandView::buildMeter(const std::string &name, double value, const ui::Rec
 {
     const ui::Color lit = ink::text(came);
     const double bar = std::max(4.0, card::kScrubberHeight * s * 1.2);
-    put(name, {box.x, box.y, box.width * 0.7, box.height * 0.44}, card::kArtistSize * s, 600,
+    // The words and their rail are one thing, struck from the font rather than from a
+    // share of the row: in a row the room has made short, a name given less than its own
+    // line climbs over the meter above it. What the row has left over is the gap between
+    // them, capped, and the pair sits in the middle of what it was given.
+    const double lead = card::kArtistSize * s * 1.5;
+    const double gap = std::min(card::kEventGap * s,
+                                std::max(0.0, box.height - lead - bar));
+    const double top = box.y + std::max(0.0, (box.height - lead - bar - gap) / 2.0);
+    put(name, {box.x, top, box.width * 0.7, lead}, card::kArtistSize * s, 600,
         lit.withAlpha(0.7 * came));
     put(std::to_string(int(std::lround(value * 100.0))) + "%",
-        {box.right() - box.width * 0.3, box.y, box.width * 0.3, box.height * 0.44},
+        {box.right() - box.width * 0.3, top, box.width * 0.3, lead},
         card::kArtistSize * s, 600, lit.withAlpha(0.45 * came), true, true);
-    const ui::RectF rail {box.x, box.bottom() - bar, box.width, bar};
+    const ui::RectF rail {box.x, top + lead + gap, box.width, bar};
     panel(rail, bar / 2, lit.withAlpha(0.12 * came));
     panel({rail.x, rail.y, rail.width * std::clamp(value, 0.0, 1.0), bar}, bar / 2,
           lit.withAlpha(0.9 * came));
@@ -1250,7 +1237,6 @@ void IslandView::loadCover()
         return;
     m_coverLoadedFor = m_media.artUri;
     m_cover = {};
-    m_accent = {};
     m_wave = waveOf({}, m_media.title + m_media.artist);
     const std::string path = localCoverPath(m_media.artUri);
     if (path.empty())
@@ -1261,7 +1247,6 @@ void IslandView::loadCover()
     if (came.isNull())
         return;
     m_cover = roundedCover(came, int(card::kCover * 2.4), card::kCoverRadius * 2.4);
-    m_accent = ambientOf(came);
     m_wave = waveOf(came, m_media.title + m_media.artist);
 }
 

@@ -95,7 +95,10 @@ TEST(IslandLayout, ThePageSetsHowWideTheCardOpens)
     layout.setSettings(values);
     layout.setState(IslandState::Expanded);
     layout.snap();
-    EXPECT_NEAR(layout.box().width, 640, 1.0);
+    // The ink takes the page's own width; the room the window holds is the widest
+    // page's, so no tab change costs a new surface.
+    EXPECT_NEAR(layout.shape().size.width, 640 * state::kCardWidthShares[0], 0.5);
+    EXPECT_GT(layout.box().width, layout.shape().size.width);
     // The card keeps the design's proportions however wide the page asks for it.
     EXPECT_NEAR(layout.shape().size.height, 640 * state::kCardAspect, 0.01);
     // The band keeps its own line, so a wide card still starts at the bar's height.
@@ -113,7 +116,10 @@ TEST(IslandLayout, ACardWiderThanTheScreenIsKeptInsideIt)
     layout.setSettings(values);
     layout.setState(IslandState::Expanded);
     layout.snap();
-    EXPECT_NEAR(layout.box().width, 600 - 2 * state::kScreenMargin, 1.0);
+    // The card itself stops at the margin; only the room it animates inside, which is
+    // transparent, runs a little past it.
+    EXPECT_NEAR(layout.shape().size.width, 600 - 2 * state::kScreenMargin, 1.0);
+    EXPECT_LE(layout.box().width, 600);
     EXPECT_GT(layout.origin().x, 0);
     // A card that narrow keeps the floor rather than the aspect: a strip and a line
     // of content have to fit in it whatever the page says.
@@ -148,11 +154,15 @@ TEST(IslandLayout, TheRoomIsAskedForOnceWithRoomToOvershootIn)
     layout.setOutput({1920, 1080});
     layout.setState(IslandState::Compact);
     layout.snap();
+    double widest = state::kLeastCardShare;
+    for (const double share : state::kCardWidthShares)
+        widest = std::max(widest, share);
 
-    // Opening: the box takes the card's whole room at once, with the headroom the
-    // spring's overshoot runs into on top, so one configure covers the animation.
+    // Opening: the box takes the widest page's room at once, with the headroom the
+    // spring's overshoot runs into on top, so one configure covers the animation and
+    // every page afterwards is already inside it.
     layout.setState(IslandState::Expanded);
-    EXPECT_EQ(layout.box().width, room(settings().expandedWidth, true));
+    EXPECT_EQ(layout.box().width, room(settings().expandedWidth * widest, true));
     EXPECT_EQ(layout.box().height, room(settings().expandedWidth * state::kCardAspect, true));
     // The ink is still the band's, centred in the room it was given and hanging from
     // its top edge.
@@ -170,9 +180,11 @@ TEST(IslandLayout, TheRoomIsAskedForOnceWithRoomToOvershootIn)
     }
     EXPECT_TRUE(layout.settled());
     EXPECT_NEAR(layout.shape().size.width, double(settings().expandedWidth), 0.3);
-    // Landed, the room is the card to the pixel it rounds up to: nothing is held
-    // back for nothing.
-    EXPECT_EQ(layout.box().width, room(double(settings().expandedWidth), false));
+    // Landed, the room is still the same one. Taking the headroom back would be a
+    // configure on the very frame the ink finishes moving, and that is the blink; a card
+    // holds the room it was opened with until it is a band again.
+    EXPECT_EQ(layout.box().width, room(settings().expandedWidth * widest, true));
+    EXPECT_EQ(layout.box().height, room(settings().expandedWidth * state::kCardAspect, true));
 
     // Closing: the box drops to the band's own line at once, and the window is what
     // holds the card's room until the ink is back inside it.

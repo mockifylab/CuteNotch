@@ -111,6 +111,15 @@ double IslandLayout::idleWidth() const
     return std::clamp(m_contentWidth, bar::kInBarWidth, bar::kHangingWidth);
 }
 
+double IslandLayout::expandedWidthFor(double share) const
+{
+    // The page's width with what its own page asks for on top, never so much of the
+    // screen that there is nothing left beside it to reach, and never so little that the
+    // strip's row of tiles has to be cut to fit.
+    return std::min(double(m_values.expandedWidth) * std::max(share, state::kLeastCardShare),
+                    m_output.width - 2 * state::kScreenMargin);
+}
+
 double IslandLayout::widthFor(IslandState state) const
 {
     switch (state) {
@@ -119,10 +128,7 @@ double IslandLayout::widthFor(IslandState state) const
     case IslandState::Compact:
         return idleWidth();
     case IslandState::Expanded:
-        // The page's width with what its own page asks for on top, and never so much
-        // of the screen that there is nothing left beside it to reach.
-        return std::min(double(m_values.expandedWidth) * m_widthShare,
-                        m_output.width - 2 * state::kScreenMargin);
+        return expandedWidthFor(m_widthShare);
     }
     return bar::kInBarWidth;
 }
@@ -237,6 +243,22 @@ ui::SizeF IslandLayout::box() const
     // the ink this frame so the window asks for its room once per change of state:
     // asking again every time the ink grew past the last answer is a configure per
     // frame, and a configure per frame is what shows as a flicker.
+    //
+    // A card's room is the widest page's rather than the page it is on, and it keeps
+    // its headroom once it has landed. Both of those were asked for again before: on the
+    // frame a tab change aimed at a new width, and on the frame the open came to rest,
+    // which shrank the room by the overshoot it had allowed for. Each is a new surface
+    // from the compositor in the middle of a move, and a new surface is what reads as a
+    // blink. The band keeps its exact room, because that is the one the pointer has to
+    // find, and the island only holds the card's room while it is a card.
+    if (m_state == IslandState::Expanded) {
+        double widest = m_widthShare;
+        for (const double share : state::kCardWidthShares)
+            widest = std::max(widest, share);
+        return {std::ceil(expandedWidthFor(widest) * motion::kRoomHeadroom
+                              + motion::kRestDistance),
+                std::ceil(heightFor(m_state) * motion::kRoomHeadroom + motion::kRestDistance)};
+    }
     const double over = settled() ? 1.0 : motion::kRoomHeadroom;
     // Rounded up with the springs' rest distance on top as well: they call it landed
     // a quarter of a pixel short, and a room a fraction shy of the ink clips the

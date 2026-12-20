@@ -5,3 +5,4 @@ upstream-isle/
 staged-rootfs/usr/bin/
 dist/
 captures/*.png
+captures/today/
