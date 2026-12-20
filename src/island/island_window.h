@@ -13,10 +13,6 @@
 #include "core/notch_service.h"
 #include "ui/window.h"
 
-namespace cutefish::ui {
-class TrustedConnection;
-}
-
 namespace cutefish::isle {
 
 class IslandView;
@@ -26,23 +22,28 @@ class IslandView;
 // Its size comes from IslandLayout, so what is drawn, what the compositor was asked
 // for, and where it goes all move together.
 //
-// Being placed, and being above the bar, is the session's shell's doing: the window
-// is made on the trusted connection the session hands over. Without one nothing is
-// mapped, and the notch keeps serving its settings rather than drawing an island in
-// the wrong layer.
+// The window is an ordinary client window. Placing itself, and sitting above the
+// panels, is something the compositor grants by executable rather than by socket:
+// it offers cutefish_window_placement_v1 to the binaries on its placement list, of
+// which the notch is one. Without that grant the window maps where the compositor
+// puts it, which is not the top edge, so the notch says so rather than drawing an
+// island in the wrong place.
 class IslandWindow
 {
 public:
-    IslandWindow(NotchConfig &config, NotchService &service, ui::TrustedConnection *trusted);
+    IslandWindow(NotchConfig &config, NotchService &service);
     ~IslandWindow();
 
     IslandWindow(const IslandWindow &) = delete;
     IslandWindow &operator=(const IslandWindow &) = delete;
 
-    // Maps the island on the output of that name, which is a wl_output name from
-    // TrustedConnection::outputs(). False when there is no shell to place it with.
-    bool open(const std::string &outputName);
+    // Maps the island on the screen of that name, which is a wl_output name from
+    // Application::screens(); the first screen when the name matches none. False
+    // when the session reported no screen at all.
+    bool open(const std::string &screenName);
     bool isOpen() const { return m_window != nullptr; }
+    // Whether the compositor let the island be placed at its output's top edge.
+    bool placed() const { return m_placed; }
 
     // The clock, which is all the closed band shows.
     void setClock(const std::string &text);
@@ -56,6 +57,9 @@ public:
 private:
     // What the page changed, taken as the island's own bounds and material.
     void applySettings();
+    // The screen the island hangs from, and its place in the global layout, which
+    // the session changes when a monitor comes, goes or moves.
+    bool aimAt(const std::string &screenName);
     // Listens to the players, or stops: the page's media switch decides both.
     void followMedia();
     void setState(IslandState state);
@@ -66,7 +70,6 @@ private:
 
     NotchConfig &m_config;
     NotchService &m_service;
-    ui::TrustedConnection *m_trusted = nullptr;
     IslandLayout m_layout;
 
     std::unique_ptr<ui::Window> m_window;
@@ -81,6 +84,9 @@ private:
 
     ui::SizeF m_box {0, 0};
     bool m_hidden = false;
+    bool m_placed = false;
+    std::string m_screen;
+    cutefish::base::Subscription m_screens;
 };
 
 } // namespace cutefish::isle

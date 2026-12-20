@@ -16,7 +16,6 @@
 #include "core/notch_service.h"
 #include "island/island_window.h"
 #include "ui/application.h"
-#include "ui/trusted_connection.h"
 
 using namespace cutefish;
 
@@ -27,8 +26,6 @@ struct Options
     // No island, only the settings and the bus: for a machine with no session, and
     // for a test run that checks the contract.
     bool withoutWindow = false;
-    // The descriptor the session left the trusted socket on, or -1.
-    int shellFd = -1;
     std::string output;
 };
 
@@ -40,16 +37,16 @@ void printHelp(const char *program)
                 "Options:\n"
                 "  -h, --help            Show this help.\n"
                 "  --no-window           Serve the settings without drawing an island.\n"
-                "  --shell-fd <n>        The descriptor the session left the trusted\n"
-                "                        Wayland socket on (ISLE_NOTCH_SHELL_FD).\n"
-                "  --output <name>       The wl_output name to hang the island from.\n",
+                "  --output <name>       The wl_output name to hang the island from.\n"
+                "\n"
+                "The island places itself, which the compositor grants to this\n"
+                "executable by name: it is on the window placement list of the\n"
+                "Cutefish compositor (/usr/bin/isle-notch).\n",
                 program);
 }
 
 bool readOptions(int argc, char **argv, Options &options)
 {
-    if (const char *fromEnvironment = std::getenv("ISLE_NOTCH_SHELL_FD"))
-        options.shellFd = std::atoi(fromEnvironment);
     for (int i = 1; i < argc; ++i) {
         const std::string argument = argv[i];
         const auto value = [&](const std::string &name, std::string &out) {
@@ -73,8 +70,6 @@ bool readOptions(int argc, char **argv, Options &options)
             return false;
         } else if (argument == "--no-window") {
             options.withoutWindow = true;
-        } else if (value("--shell-fd", held)) {
-            options.shellFd = std::atoi(held.c_str());
         } else if (value("--output", held)) {
             options.output = held;
         } else {
@@ -108,8 +103,8 @@ int main(int argc, char **argv)
         return 1;
 
     ui::Application application(argc, argv,
-                                options.withoutWindow && options.shellFd < 0 ? ui::Application::Platform::Headless
-                                                                             : ui::Application::Platform::Wayland);
+                                options.withoutWindow ? ui::Application::Platform::Headless
+                                                      : ui::Application::Platform::Wayland);
     application.setApplicationId("isle-notch");
 
     // The notch's own file, which the settings window writes and this follows, so a
@@ -124,28 +119,25 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    std::unique_ptr<ui::TrustedConnection> trusted;
-    if (!options.withoutWindow && options.shellFd >= 0)
-        trusted = ui::TrustedConnection::fromFd(options.shellFd);
-
-    isle::IslandWindow window(config, service, trusted.get());
+    isle::IslandWindow window(config, service);
     if (!options.withoutWindow) {
-        if (!trusted || !trusted->hasShell()) {
-            std::fprintf(stderr,
-                         "isle-notch: no trusted shell socket, so no island is drawn."
-                         " The session passes one as a descriptor (--shell-fd or ISLE_NOTCH_SHELL_FD).\n");
+        const auto screens = application.screens();
+        if (screens.empty()) {
+            std::fprintf(stderr, "isle-notch: the session reported no screen.\n");
         } else {
-            const auto outputs = trusted->outputs();
-            if (outputs.empty()) {
-                std::fprintf(stderr, "isle-notch: the session reported no output.\n");
-            } else {
-                std::string name = outputs.front().name;
-                for (const auto &output : outputs) {
-                    if (!options.output.empty() && output.name == options.output)
-                        name = output.name;
-                }
-                if (!window.open(name))
-                    std::fprintf(stderr, "isle-notch: cannot place the island on %s.\n", name.c_str());
+            std::string name = screens.front().name;
+            for (const auto &screen : screens) {
+                if (!options.output.empty() && screen.name == options.output)
+                    name = screen.name;
+            }
+            if (!window.open(name)) {
+                std::fprintf(stderr, "isle-notch: cannot place the island on %s.\n", name.c_str());
+            } else if (!window.placed()) {
+                std::fprintf(stderr,
+                             "isle-notch: the compositor will not let the island place itself, so it"
+                             " sits where the window manager put it. Run the Cutefish compositor, or"
+                             " give it --window-placement-client %s.\n",
+                             argv[0]);
             }
         }
     }

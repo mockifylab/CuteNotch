@@ -11,7 +11,6 @@
 #include "core/metrics.h"
 #include "island/island_view.h"
 #include "ui/application.h"
-#include "ui/trusted_connection.h"
 
 namespace cutefish::isle {
 
@@ -23,10 +22,9 @@ constexpr double kFrameSeconds = 0.016;
 
 } // namespace
 
-IslandWindow::IslandWindow(NotchConfig &config, NotchService &service, ui::TrustedConnection *trusted)
+IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     : m_config(config)
     , m_service(service)
-    , m_trusted(trusted)
 {
     m_layout.setSettings(config.values());
     // The band is the menu bar's height, which is what the settings page reads out.
@@ -43,28 +41,20 @@ IslandWindow::~IslandWindow()
     m_frame.stop();
     m_dwell.stop();
     m_follow.reset();
+    m_screens.reset();
     m_mediaChanged.reset();
     m_media.reset();
     m_view = nullptr;
     m_window.reset();
 }
 
-bool IslandWindow::open(const std::string &outputName)
+bool IslandWindow::open(const std::string &screenName)
 {
-    if (!m_trusted || !m_trusted->hasShell())
+    m_screen = screenName;
+    if (!aimAt(screenName))
         return false;
 
-    // The output's own size, since the island is centred across it and hangs from
-    // its top edge; the shell's work area leaves the bar out, which is not what the
-    // island wants.
-    for (const auto &output : m_trusted->outputs()) {
-        if (output.name == outputName)
-            m_layout.setOutput(output.logicalSize);
-    }
-    if (m_layout.output().width <= 0)
-        return false;
-
-    m_window = std::make_unique<ui::Window>(*m_trusted);
+    m_window = std::make_unique<ui::Window>();
     m_window->setTitle("Isle Notch");
     m_window->setSkipTaskbar(true);
     m_window->setUserResizable(false);
@@ -90,6 +80,40 @@ bool IslandWindow::open(const std::string &outputName)
     m_window->show();
     m_window->setInputTransparent(m_hidden);
     m_window->setOpacity(m_hidden ? 0.0 : 1.0);
+
+    // A monitor that comes, goes or moves takes the island with its own, so the
+    // band keeps hanging from the top edge of the screen it was opened on.
+    if (auto *app = ui::Application::instance()) {
+        m_screens = app->screensChanged.connect([this, screenName] {
+            if (!aimAt(screenName) || !m_window)
+                return;
+            m_box = m_layout.box();
+            m_window->resize(m_box);
+            commit();
+        });
+    }
+    return true;
+}
+
+// The screen's own size, not the work area: the bar's strip is exactly where the
+// island goes. False when the session has no screen of that name, which leaves the
+// layout on whatever it last knew.
+bool IslandWindow::aimAt(const std::string &screenName)
+{
+    auto *app = ui::Application::instance();
+    if (!app)
+        return false;
+    const auto screens = app->screens();
+    if (screens.empty())
+        return false;
+
+    const ui::Application::Screen *chosen = &screens.front();
+    for (const auto &screen : screens) {
+        if (screen.name == screenName)
+            chosen = &screen;
+    }
+    m_layout.setOutput({chosen->geometry.width, chosen->geometry.height},
+                       {chosen->geometry.x, chosen->geometry.y});
     return true;
 }
 
@@ -239,7 +263,7 @@ void IslandWindow::commit()
         material.rim = material::kRimWidth;
         m_window->setBackgroundGlass(material);
     }
-    m_window->setScreenPosition(m_layout.origin());
+    m_placed = m_window->setScreenPosition(m_layout.origin());
 }
 
 } // namespace cutefish::isle

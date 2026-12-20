@@ -56,11 +56,12 @@ void IslandLayout::setSettings(const NotchConfig::Values &values)
     aim();
 }
 
-void IslandLayout::setOutput(ui::SizeF size)
+void IslandLayout::setOutput(ui::SizeF size, ui::PointF at)
 {
     if (size.width <= 0 || size.height <= 0)
         return;
     m_output = size;
+    m_outputOrigin = at;
     aim();
 }
 
@@ -196,7 +197,9 @@ ui::SizeF IslandLayout::box() const
 ui::PointF IslandLayout::origin() const
 {
     const ui::SizeF here = box();
-    return {(m_output.width - here.width) / 2.0, 0};
+    // The box's top left in the compositor's global coordinates: centred across
+    // its output and flush with that output's top edge, wherever it sits.
+    return {m_outputOrigin.x + (m_output.width - here.width) / 2.0, m_outputOrigin.y};
 }
 
 ui::PointF IslandLayout::inkOffset() const

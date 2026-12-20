@@ -37,8 +37,11 @@ public:
     void setSettings(const NotchConfig::Values &values);
     const NotchConfig::Values &settings() const { return m_values; }
 
-    // The output's logical size, which the island is centred on.
-    void setOutput(ui::SizeF size);
+    // The output's logical size, which the island is centred on, and where that
+    // output sits in the compositor's global coordinates. The island hangs from
+    // the output's own top edge, so a second monitor to the right takes its
+    // island with it rather than sharing the first one's.
+    void setOutput(ui::SizeF size, ui::PointF at = {});
     ui::SizeF output() const { return m_output; }
 
     // How wide what the band shows is, which is what the automatic shape sizes to.
@@ -58,7 +61,8 @@ public:
     // The window's box: room for the ink as it stands and as it is going, so
     // growing takes one configure and shrinking waits for the springs to land.
     ui::SizeF box() const;
-    // Where that box sits: flush with the output's top edge, centred across it.
+    // Where that box sits, in the compositor's global coordinates: flush with the
+    // output's top edge and centred across it.
     ui::PointF origin() const;
     // The ink's place inside the box, so it grows from the middle rather than
     // from the left.
@@ -75,6 +79,7 @@ private:
 
     NotchConfig::Values m_values;
     ui::SizeF m_output {1920, 1080};
+    ui::PointF m_outputOrigin {};
     double m_contentWidth = bar::kClockAloneWidth;
     IslandState m_state = IslandState::Compact;
     Spring m_width;

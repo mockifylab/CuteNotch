@@ -111,6 +111,23 @@ TEST(IslandLayout, ACardWiderThanTheScreenIsKeptInsideIt)
     EXPECT_LE(layout.box().height, state::kExpandedHeight);
 }
 
+TEST(IslandLayout, TheIslandHangsFromItsOwnScreensEdge)
+{
+    IslandLayout layout;
+    // A second monitor, off to the right and lower than the first, which is where
+    // the compositor's global coordinates would otherwise put the island.
+    layout.setOutput({1280, 800}, {1920, 120});
+    layout.setState(IslandState::Compact);
+    layout.snap();
+
+    EXPECT_DOUBLE_EQ(layout.origin().y, 120);
+    EXPECT_DOUBLE_EQ(layout.origin().x, 1920 + (1280 - layout.box().width) / 2.0);
+    // A screen with nothing to its left keeps the place it always had.
+    layout.setOutput({1280, 800});
+    EXPECT_DOUBLE_EQ(layout.origin().y, 0);
+    EXPECT_DOUBLE_EQ(layout.origin().x, (1280 - layout.box().width) / 2.0);
+}
+
 TEST(IslandLayout, GrowingAsksForItsRoomFirstAndClosingWaits)
 {
     IslandLayout layout;

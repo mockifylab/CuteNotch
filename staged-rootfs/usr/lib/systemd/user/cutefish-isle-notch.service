@@ -16,9 +16,10 @@ Type=simple
 ExecStart=/usr/bin/isle-notch
 Restart=on-failure
 RestartSec=2
-# The island's place comes from a descriptor the session passes, which a service
-# started outside the session's own handoff does not have. Without one the notch
-# serves its settings and draws nothing rather than drawing in the wrong layer.
+# The island's place is its own to ask for: the compositor grants window placement
+# to this executable by path, so a service started with the session draws it like
+# the autostart entry does. Without that grant the notch serves its settings and
+# says so rather than drawing in the wrong place.
 Environment=HOME=%h
 
 [Install]
