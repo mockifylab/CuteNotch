@@ -18,6 +18,9 @@ namespace cutefish::isle {
 // the settings window's schema's, so what either side accepts is what stays, and
 // a hand edit outside them reads as the default rather than as an island drawn
 // wrong. A change made over D-Bus is written back, so it outlives the notch.
+//
+// There is no glass among them: the housing is the screen's own black and drawn
+// opaque, so there is nothing behind it to thin and no amount of it to ask for.
 class NotchConfig
 {
 public:
@@ -27,9 +30,8 @@ public:
     {
         bool enabled = true;
         std::string shape = "auto";
-        int expandedWidth = 420;
+        int expandedWidth = 720;
         int cornerRadius = 22;
-        double glass = 0.85;
         bool media = true;
         bool timers = true;
         bool assistant = true;
@@ -54,7 +56,6 @@ public:
     const std::string &shape() const { return m_values.shape; }
     int expandedWidth() const { return m_values.expandedWidth; }
     int cornerRadius() const { return m_values.cornerRadius; }
-    double glass() const { return m_values.glass; }
     bool media() const { return m_values.media; }
     bool timers() const { return m_values.timers; }
     bool assistant() const { return m_values.assistant; }
@@ -81,7 +82,6 @@ public:
     std::optional<std::string> setShape(const std::string &value);
     std::optional<std::string> setExpandedWidth(int value);
     std::optional<std::string> setCornerRadius(int value);
-    std::optional<std::string> setGlass(double value);
     std::optional<std::string> setMedia(bool value);
     std::optional<std::string> setTimers(bool value);
     std::optional<std::string> setAssistant(bool value);
@@ -96,8 +96,8 @@ public:
     cutefish::base::Signal<std::string> changed;
 
     // What the settings window's schema says, kept here so the two agree.
-    static constexpr int kLeastExpandedWidth = 320;
-    static constexpr int kMostExpandedWidth = 640;
+    static constexpr int kLeastExpandedWidth = 360;
+    static constexpr int kMostExpandedWidth = 1600;
     static constexpr int kLeastCornerRadius = 8;
     static constexpr int kMostCornerRadius = 28;
     static constexpr int kLeastShelfDays = 1;

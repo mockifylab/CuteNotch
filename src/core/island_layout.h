@@ -10,22 +10,21 @@
 
 namespace cutefish::isle {
 
-// Where the island is, in the states the design has it.
+// Where the island is. There are two looks and a way out of the way: the band
+// along the menu bar, and the card the band opens into.
 enum class IslandState {
     // Out of the way: a thin tab along the edge, so the island stays reachable.
     Rest,
     // The band along the top edge: as tall as the menu bar and no taller.
     Compact,
-    // What hover opens: the band with a line of content under it.
-    Peek,
-    // What a click opens: the whole card.
+    // What hover and a click both open: the whole card.
     Expanded,
 };
 
 // The island's size for a state, and the motion from one to the next. The settings
-// the page writes move it: the shape picks the idle width, the expanded width and
-// the corner radius scale the open states, and the glass rides along for the window
-// to lay over.
+// the file holds move it: the shape picks the idle width, the expanded width and
+// the corner radius scale the open states. The settings page writes none of them;
+// they are the island's own, and a hand edit to the file is how they are retuned.
 //
 // Nothing here knows about Wayland. The window asks for the box and the ink, and
 // draws them; a test can do the same.
@@ -50,6 +49,12 @@ public:
     void setState(IslandState state);
     IslandState state() const { return m_state; }
 
+    // The room the card's page asks for, as shares of the page's expanded width and
+    // of the design's proportion. The card morphs between them the same way it
+    // morphs between states, because it is the same two springs.
+    void setCardExtent(double widthShare);
+    double cardWidthShare() const { return m_widthShare; }
+
     // One frame's motion, in seconds. False once everything has come to rest.
     bool advance(double seconds);
     // Goes straight to the state's size, for the first frame and for reduced motion.
@@ -58,8 +63,9 @@ public:
 
     // The ink this frame, at the box's own scale.
     IslandShape shape() const;
-    // The window's box: room for the ink as it stands and as it is going, so
-    // growing takes one configure and shrinking waits for the springs to land.
+    // The window's box: the room the state being aimed at needs, with the headroom
+    // the spring's overshoot runs into on top. It moves when the state does and not
+    // every frame after that, which is what keeps a configure out of the animation.
     ui::SizeF box() const;
     // Where that box sits, in the compositor's global coordinates: flush with the
     // output's top edge and centred across it.
@@ -67,6 +73,12 @@ public:
     // The ink's place inside the box, so it grows from the middle rather than
     // from the left.
     ui::PointF inkOffset() const;
+
+    // How far the card's content has come in, 0 to 1. The housing moves first and
+    // the ink follows it after a delay, so opening a card shows the shell arriving
+    // and the content settling into it rather than both at once. The band's own
+    // clock is not content: it is always there.
+    double contentProgress() const { return m_content; }
 
     // The same two measured across a box the window is actually holding, which is
     // wider than box() while a closing card has not given its room back yet. Centring
@@ -88,11 +100,17 @@ private:
     ui::SizeF m_output {1920, 1080};
     ui::PointF m_outputOrigin {};
     double m_contentWidth = bar::kClockAloneWidth;
+    double m_widthShare = 1.0;
     IslandState m_state = IslandState::Compact;
     Spring m_width;
     Spring m_height;
     Spring m_radius;
     Spring m_shoulder;
+    // The content's own clock, which runs behind the housing's: where the ink has
+    // got to, where it is going, and how long it still has to wait for.
+    double m_content = 0.0;
+    double m_contentTarget = 0.0;
+    double m_contentDelay = 0.0;
 };
 
 } // namespace cutefish::isle

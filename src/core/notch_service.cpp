@@ -22,18 +22,6 @@ std::string setterFor(const std::string &name)
     return "set" + std::string(1, char(toupper(name[0]))) + name.substr(1);
 }
 
-std::string numberText(double value)
-{
-    // The whole number for a whole value, and a step of a twentieth short, so
-    // what a listener reads back is what the file holds.
-    std::string text = std::to_string(value);
-    while (text.find('.') != std::string::npos && text.back() == '0')
-        text.pop_back();
-    if (!text.empty() && text.back() == '.')
-        text.pop_back();
-    return text;
-}
-
 } // namespace
 
 NotchService::NotchService(NotchConfig &config, cutefish::base::dbus::Connection *bus)
@@ -111,24 +99,6 @@ void NotchService::addInteger(const std::string &name, std::function<int()> read
     m_texts[name] = [read = std::move(read)] { return std::to_string(read()); };
 }
 
-void NotchService::addNumber(const std::string &name, std::function<double()> read,
-                             std::optional<std::string> (NotchConfig::*apply)(double))
-{
-    m_object->addProperty(name, read);
-    m_object->addMethod(
-            setterFor(name), cutefish::base::dbus::signatureOf<double>(), std::string(),
-            [this, name, apply](cutefish::base::dbus::MethodCall &call) {
-                double value = 0;
-                if (!call.read(value))
-                    return refuse(call, name + " is a number between 0 and 1");
-                if (const std::optional<std::string> why = (m_config.*apply)(value))
-                    return refuse(call, *why);
-                call.reply();
-            });
-    m_object->addSignal(name + "Changed", cutefish::base::dbus::signatureOf<std::string>());
-    m_texts[name] = [read = std::move(read)] { return numberText(read()); };
-}
-
 void NotchService::addText(const std::string &name, std::function<std::string()> read,
                            std::optional<std::string> (NotchConfig::*apply)(const std::string &))
 {
@@ -153,7 +123,6 @@ void NotchService::addMembers()
     addText("shape", [this] { return m_config.shape(); }, &NotchConfig::setShape);
     addInteger("expandedWidth", [this] { return m_config.expandedWidth(); }, &NotchConfig::setExpandedWidth);
     addInteger("cornerRadius", [this] { return m_config.cornerRadius(); }, &NotchConfig::setCornerRadius);
-    addNumber("glass", [this] { return m_config.glass(); }, &NotchConfig::setGlass);
     addSwitch("media", [this] { return m_config.media(); }, &NotchConfig::setMedia);
     addSwitch("timers", [this] { return m_config.timers(); }, &NotchConfig::setTimers);
     addSwitch("assistant", [this] { return m_config.assistant(); }, &NotchConfig::setAssistant);

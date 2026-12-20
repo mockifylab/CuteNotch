@@ -83,4 +83,32 @@ ui::Path islandOutline(const IslandShape &shape)
     return path;
 }
 
+ui::Path islandRim(const IslandShape &shape)
+{
+    const double w = shape.size.width;
+    const double h = shape.size.height;
+    if (w <= 0 || h <= 0)
+        return {};
+    if (shape.pill)
+        return islandOutline(shape);
+
+    const double s = clampedShoulder(shape);
+    const double left = s;
+    const double right = w - s;
+    const double r = std::min(std::min(shape.radius, h / 2), (right - left) / 2);
+
+    // The same travel as the outline, from the right end of the top line, and never
+    // along that line: it stops at either end of it, where the screen begins.
+    ui::Path path;
+    path.moveTo(w, 0);
+    addQuarter(path, {w, 0}, {right, s}, {-1, 0}, {0, 1}, s);
+    path.lineTo(right, h - r);
+    addQuarter(path, {right, h - r}, {right - r, h}, {0, 1}, {-1, 0}, r);
+    path.lineTo(left + r, h);
+    addQuarter(path, {left + r, h}, {left, h - r}, {-1, 0}, {0, -1}, r);
+    path.lineTo(left, s);
+    addQuarter(path, {left, s}, {0, 0}, {0, -1}, {-1, 0}, s);
+    return path;
+}
+
 } // namespace cutefish::isle

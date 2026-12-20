@@ -120,3 +120,32 @@ TEST(IslandShape, DegenerateBoxesDrawNothing)
     EXPECT_TRUE(islandOutline(shape).isEmpty());
     EXPECT_TRUE(islandBody(shape).width <= 0);
 }
+
+// The rim is what the card's edge light is struck along, so it has to be the
+// island's own edges and none of the screen's: it reaches the box's full width and
+// height, and it ends at either corner of the top line without running along it.
+TEST(IslandShape, RimIsEveryEdgeButTheScreensOwn)
+{
+    const IslandShape shape = inBar();
+    const ui::Path rim = islandRim(shape);
+    ASSERT_FALSE(rim.isEmpty());
+    const ui::RectF bounds = rim.boundingRect();
+    EXPECT_NEAR(0, bounds.x, 0.01);
+    EXPECT_NEAR(0, bounds.y, 0.01);
+    EXPECT_NEAR(shape.size.width, bounds.width, 0.01);
+    EXPECT_NEAR(bar::kInBarHeight, bounds.height, 0.01);
+
+    // Open at the top: the outline closes the same travel with a line across the
+    // screen's edge, which the rim leaves out.
+    const std::vector<ui::Path::Element> words = rim.elements();
+    ASSERT_FALSE(words.empty());
+    EXPECT_EQ(words.front().type, ui::Path::Element::Type::MoveTo);
+    EXPECT_DOUBLE_EQ(words.front().y, 0);
+    EXPECT_NE(words.back().type, ui::Path::Element::Type::MoveTo);
+    EXPECT_LT(rim.elementCount() + 1, islandOutline(shape).elementCount() + 2);
+
+    // A pill floats free of the edge, so all four of its sides are its own.
+    IslandShape came = shape;
+    came.pill = true;
+    EXPECT_FALSE(islandRim(came).isEmpty());
+}

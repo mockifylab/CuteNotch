@@ -71,6 +71,17 @@ public:
     // the island when a player comes or goes.
     std::vector<std::string> players() const { return m_players; }
 
+    // What the card's controls ask of the player it is showing. Each is sent and
+    // not waited for: the answer comes back as the player's own properties change,
+    // which is what moves the card. False when there is no player to ask.
+    bool playPause();
+    bool skip(bool next);
+    // Moves along the track by an amount, which is the seek MPRIS players actually
+    // have: an absolute position needs an object path the bus wrapper here cannot
+    // send. The island asks for the difference between where the playhead was and
+    // where it is being put.
+    bool seekBy(std::int64_t microseconds);
+
 private:
     void refreshPlayers();
     // Subscribes to every player on the bus, and to none that left it.

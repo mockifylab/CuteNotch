@@ -16,6 +16,8 @@
 
 namespace cutefish::isle {
 
+enum class Tab;
+
 class IslandView;
 
 // The island on screen: one window along the output's top edge, centred on it,
@@ -46,8 +48,8 @@ public:
     // Whether the compositor let the island be placed at its output's top edge.
     bool placed() const { return m_placed; }
 
-    // The clock, which is all the closed band shows.
-    void setClock(const std::string &text);
+    // The strip's clock and day, which the closed band never shows.
+    void setClock(const std::string &clock, const std::string &day);
 
     IslandState state() const { return m_layout.state(); }
     // What the pointer does, split out so a test can drive the states without one.
@@ -63,6 +65,10 @@ private:
     bool aimAt(const std::string &screenName);
     // Listens to the players, or stops: the page's media switch decides both.
     void followMedia();
+    // Reads what the machine says, for the card's System page: the load, the
+    // memory, the battery and the network, out of /proc and /sys.
+    void watchMachine();
+    void setCardExtent(Tab picked);
     void setState(IslandState state);
     // One frame of spring motion; ends the timer once the shape has landed.
     void tick();
@@ -80,6 +86,8 @@ private:
     IslandView *m_view = nullptr;
     base::Timer m_frame;
     base::Timer m_dwell;
+    // What the machine reports, for the card's System page.
+    base::Timer m_watch;
     cutefish::base::Subscription m_follow;
 
     // The music, while the page says the island may show it.
@@ -94,6 +102,8 @@ private:
     // Frames to keep drawing while an asked-for room has not arrived yet.
     int m_grace = 0;
     bool m_hidden = false;
+    // Whether a tap holds the card open past the pointer leaving it.
+    bool m_pinned = false;
     bool m_placed = false;
     std::string m_screen;
     cutefish::base::Subscription m_screens;

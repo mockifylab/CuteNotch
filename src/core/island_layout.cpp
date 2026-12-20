@@ -12,8 +12,8 @@ namespace cutefish::isle {
 namespace {
 
 // The design's radii are measured at the page's default corner radius, so the
-// slider moves every state together rather than the open card alone: 10 in the
-// band, 18 at a peek, 32 for the whole card, where the page sits at 22.
+// slider moves every state together rather than the card alone: 10 in the band,
+// 46 for the card, where the page sits at 22.
 constexpr double kCornerUnit = 22.0;
 
 double radiusRatio(IslandState state)
@@ -23,17 +23,18 @@ double radiusRatio(IslandState state)
         return 0; // the tab is 6 pixels tall; its own rounding is enough
     case IslandState::Compact:
         return 10.0 / kCornerUnit;
-    case IslandState::Peek:
-        return 18.0 / kCornerUnit;
     case IslandState::Expanded:
-        return 32.0 / kCornerUnit;
+        return state::kCardRadius / kCornerUnit;
     }
     return 1.0;
 }
 
-// How far from the output's edges the widest card leaves the desktop, so a small
-// screen still has something beside it to reach.
-constexpr double kScreenMargin = 32.0;
+// The states with content beyond the band's own line: a card has ink that has to
+// come in behind the housing, while the band and the tab do not.
+bool holdsContent(IslandState state)
+{
+    return state == IslandState::Expanded;
+}
 
 } // namespace
 
@@ -65,6 +66,13 @@ void IslandLayout::setOutput(ui::SizeF size, ui::PointF at)
     aim();
 }
 
+void IslandLayout::setCardExtent(double widthShare)
+{
+    m_widthShare = std::clamp(widthShare, 0.5, 1.5);
+    if (m_state == IslandState::Expanded)
+        aim();
+}
+
 void IslandLayout::setContentWidth(double width)
 {
     m_contentWidth = std::max(0.0, width);
@@ -76,7 +84,19 @@ void IslandLayout::setState(IslandState state)
 {
     if (state == m_state)
         return;
+    const bool hadContent = holdsContent(m_state);
     m_state = state;
+    // Opening a card lets its content wait; opening a taller one from a card that
+    // already has content does not, because that ink is already on screen and only
+    // has to move. Closing takes the delay off too, so a card empties as it goes.
+    if (holdsContent(state)) {
+        m_contentTarget = 1.0;
+        if (!hadContent)
+            m_contentDelay = motion::kContentDelayMs / 1000.0;
+    } else {
+        m_contentTarget = 0.0;
+        m_contentDelay = 0.0;
+    }
     aim();
 }
 
@@ -98,11 +118,11 @@ double IslandLayout::widthFor(IslandState state) const
         return state::kTabWidth;
     case IslandState::Compact:
         return idleWidth();
-    case IslandState::Peek:
-        return std::min({state::kPeekMaxWidth, double(m_values.expandedWidth),
-                         m_output.width - 2 * kScreenMargin});
     case IslandState::Expanded:
-        return std::min(double(m_values.expandedWidth), m_output.width - 2 * kScreenMargin);
+        // The page's width with what its own page asks for on top, and never so much
+        // of the screen that there is nothing left beside it to reach.
+        return std::min(double(m_values.expandedWidth) * m_widthShare,
+                        m_output.width - 2 * state::kScreenMargin);
     }
     return bar::kInBarWidth;
 }
@@ -116,10 +136,16 @@ double IslandLayout::heightFor(IslandState state) const
         // The band is the menu bar's height exactly, which is what the page reads
         // out and what makes the two meet at one line.
         return bar::kHeight;
-    case IslandState::Peek:
-        return state::kPeekHeight;
     case IslandState::Expanded:
-        return state::kExpandedHeight;
+        // The height is the card's own and belongs to no page: every page is read at
+        // the same height, and only its width differs, so a tab change moves the
+        // rectangle's sides and bottom edge and nothing else. Measured against the
+        // width the page asked for rather than the share this page takes, which is
+        // what would otherwise make the ring's page shorter than the record's.
+        const double base = std::min(double(m_values.expandedWidth),
+                                     m_output.width - 2 * state::kScreenMargin);
+        return std::clamp(base * state::kCardAspect, state::kLeastCardHeight,
+                          m_output.height * 0.62);
     }
     return bar::kHeight;
 }
@@ -137,10 +163,8 @@ double IslandLayout::shoulderFor(IslandState state) const
     case IslandState::Rest:
     case IslandState::Compact:
         return bar::kInBarShoulder;
-    case IslandState::Peek:
-        return state::kPeekShoulder;
     case IslandState::Expanded:
-        return state::kExpandedShoulder;
+        return state::kCardShoulder;
     }
     return bar::kInBarShoulder;
 }
@@ -159,6 +183,18 @@ bool IslandLayout::advance(double seconds)
     m_height.advance(seconds);
     m_radius.advance(seconds);
     m_shoulder.advance(seconds);
+    // The content runs on a plain clock rather than a spring: the housing already
+    // has the bounce, and the ink landing behind it is what reads as one thing
+    // following the other.
+    if (m_contentDelay > 0.0) {
+        m_contentDelay = std::max(0.0, m_contentDelay - seconds);
+    } else if (m_content != m_contentTarget) {
+        const bool rising = m_contentTarget > m_content;
+        const double rate = seconds * 1000.0 / (rising ? motion::kContentRiseMs
+                                                       : motion::kContentFadeMs);
+        m_content = rising ? std::min(m_contentTarget, m_content + rate)
+                           : std::max(m_contentTarget, m_content - rate);
+    }
     return !settled();
 }
 
@@ -168,17 +204,26 @@ void IslandLayout::snap()
     m_height.snap(m_height.target());
     m_radius.snap(m_radius.target());
     m_shoulder.snap(m_shoulder.target());
+    m_content = m_contentTarget;
+    m_contentDelay = 0.0;
 }
 
 bool IslandLayout::settled() const
 {
-    return m_width.settled() && m_height.settled() && m_radius.settled() && m_shoulder.settled();
+    return m_width.settled() && m_height.settled() && m_radius.settled()
+            && m_shoulder.settled() && m_content == m_contentTarget;
 }
 
 IslandShape IslandLayout::shape() const
 {
     IslandShape shape;
-    shape.size = {m_width.value(), m_height.value()};
+    // The band is the menu bar's line and nothing else, so the spring aimed at it may
+    // arrive from above but may not fall short of it: a band a few pixels shy of the
+    // bar's height reads as a step where the two meet, on every frame it undershoots.
+    // The width keeps its bounce, because that one is the island's own edge.
+    const double tall = m_height.value();
+    shape.size = {m_width.value(),
+                  m_state == IslandState::Compact ? std::max(tall, bar::kHeight) : tall};
     shape.radius = std::max(0.0, m_radius.value());
     shape.shoulder = std::max(0.0, m_shoulder.value());
     shape.pill = false;
@@ -187,11 +232,17 @@ IslandShape IslandLayout::shape() const
 
 ui::SizeF IslandLayout::box() const
 {
-    // Wide enough for the ink now and for where it is going: a card opening asks
-    // for its room first, and a card closing gives it back once the ink is in.
-    const double width = std::max(m_width.value(), m_width.target());
-    const double height = std::max(m_height.value(), m_height.target());
-    return {std::round(width), std::round(height)};
+    // The room the state being aimed at needs, with the headroom the spring's
+    // overshoot runs into on top. Measured against the target rather than against
+    // the ink this frame so the window asks for its room once per change of state:
+    // asking again every time the ink grew past the last answer is a configure per
+    // frame, and a configure per frame is what shows as a flicker.
+    const double over = settled() ? 1.0 : motion::kRoomHeadroom;
+    // Rounded up with the springs' rest distance on top as well: they call it landed
+    // a quarter of a pixel short, and a room a fraction shy of the ink clips the
+    // frame that arrives with the configure.
+    return {std::ceil(widthFor(m_state) * over + motion::kRestDistance),
+            std::ceil(heightFor(m_state) * over + motion::kRestDistance)};
 }
 
 ui::PointF IslandLayout::origin() const

@@ -80,7 +80,7 @@ bool readOptions(int argc, char **argv, Options &options)
     return true;
 }
 
-// The band shows the time, which is all the closed island carries.
+// The card's strip shows the hour, which the closed band never does.
 std::string clockText()
 {
     const std::time_t now = std::time(nullptr);
@@ -88,9 +88,23 @@ std::string clockText()
     if (!local)
         return {};
     char text[16];
-    const int hour = local->tm_hour % 12 == 0 ? 12 : local->tm_hour % 12;
-    std::snprintf(text, sizeof(text), "%d:%02d %s", hour, local->tm_min,
-                  local->tm_hour < 12 ? "AM" : "PM");
+    std::snprintf(text, sizeof(text), "%02d:%02d", local->tm_hour, local->tm_min);
+    return text;
+}
+
+// And the day before it, the way the design puts it: "Sun 20 Dec".
+std::string dayText()
+{
+    const std::time_t now = std::time(nullptr);
+    const std::tm *local = std::localtime(&now);
+    if (!local)
+        return {};
+    static const char *kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static const char *kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep",
+                                    "Oct", "Nov", "Dec"};
+    char text[32];
+    std::snprintf(text, sizeof(text), "%s %d %s", kDays[local->tm_wday % 7], local->tm_mday,
+                  kMonths[local->tm_mon % 12]);
     return text;
 }
 
@@ -142,9 +156,10 @@ int main(int argc, char **argv)
         }
     }
 
-    // The minute the band shows turns over on its own timer, not every frame.
+    // The minute and the day the card's strip shows turn over on their own timer,
+    // not every frame.
     base::Timer clock(&application.loop());
-    clock.onTimeout = [&window] { window.setClock(clockText()); };
+    clock.onTimeout = [&window] { window.setClock(clockText(), dayText()); };
     clock.start(std::chrono::seconds(10));
 
     return application.run();

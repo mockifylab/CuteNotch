@@ -30,6 +30,12 @@ double clampedShoulder(const IslandShape &shape);
 // The outline in the shape's own coordinates, empty for a degenerate box.
 ui::Path islandOutline(const IslandShape &shape);
 
+// The outline with the line along its top left off: the two shoulders, the two sides
+// and the floor. Every edge the island has itself rather than shares with the screen,
+// which is what a stroke of it lights. A pill floats free of the edge, so all four of
+// its sides are its own and it comes back whole.
+ui::Path islandRim(const IslandShape &shape);
+
 // The body edges at the bottom of the flare, inside the ink box.
 ui::RectF islandBody(const IslandShape &shape);
 

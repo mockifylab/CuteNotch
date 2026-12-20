@@ -153,7 +153,7 @@ struct NotchServiceTest : ::testing::Test
         directory = made;
         path = directory + "/isle-notch.conf";
         ASSERT_TRUE(dbus::Connection::session() != nullptr) << "no session bus to serve on";
-        config = std::make_unique<NotchConfig>(path);
+        config = std::make_unique<NotchConfig>(path, "");
         thread = std::make_unique<NotchThread>(*config);
         ASSERT_TRUE(thread->start()) << "the notch could not take " << NotchService::kService;
     }
@@ -203,7 +203,7 @@ TEST(NotchServiceStandalone, KeepsItsSettingsWithoutABus)
     ASSERT_TRUE(made != nullptr);
     const std::string directory = made;
     const std::string path = directory + "/isle-notch.conf";
-    NotchConfig config(path);
+    NotchConfig config(path, "");
     NotchService service(config, nullptr);
     EXPECT_FALSE(service.serve());
     EXPECT_FALSE(service.isServing());
@@ -215,14 +215,14 @@ TEST(NotchServiceStandalone, KeepsItsSettingsWithoutABus)
 TEST_F(NotchServiceTest, ServesEveryPropertyTheWindowReads)
 {
     const dbus::VariantMap all = properties();
-    for (const char *name : {"enabled", "shape", "expandedWidth", "cornerRadius", "glass", "media", "timers",
+    for (const char *name : {"enabled", "shape", "expandedWidth", "cornerRadius", "media", "timers",
                              "assistant", "bot", "peek", "indicator", "shelf", "shelfDays", "height"})
         EXPECT_NE(all.find(name), all.end()) << "no property named " << name;
-    // The kinds the window's reader takes: a bool, a word, whole pixels, a number.
+    // The kinds the window's reader takes: a bool, a word, whole pixels.
     EXPECT_TRUE(all.at("enabled").value<bool>(false));
     EXPECT_EQ(all.at("shape").value<std::string>(), "auto");
-    EXPECT_EQ(all.at("expandedWidth").value<int32_t>(-1), 420);
-    EXPECT_DOUBLE_EQ(all.at("glass").value<double>(-1), 0.85);
+    EXPECT_EQ(all.at("expandedWidth").value<int32_t>(-1), 720);
+    EXPECT_EQ(all.at("cornerRadius").value<int32_t>(-1), 22);
     EXPECT_EQ(all.at("shelfDays").value<int32_t>(-1), 7);
     // The band is as tall as the menu bar, which is what the page reads out.
     EXPECT_EQ(all.at("height").value<int32_t>(-1), int(bar::kHeight));
@@ -252,17 +252,17 @@ TEST_F(NotchServiceTest, RefusesWhatDoesNotFitAndKeepsWhatItHad)
     ASSERT_TRUE(reply.isError());
     EXPECT_EQ(reply.error().name, NotchService::kRejected);
     // The reason names the bounds, which is what the page shows the user.
-    EXPECT_NE(reply.error().message.find("320"), std::string::npos);
-    EXPECT_EQ(number("expandedWidth"), 420);
+    EXPECT_NE(reply.error().message.find("360"), std::string::npos);
+    EXPECT_EQ(number("expandedWidth"), 720);
 
     const dbus::Reply shape = client().call("setShape", std::string("square"));
     ASSERT_TRUE(shape.isError());
     EXPECT_NE(shape.error().message.find("compact"), std::string::npos);
     EXPECT_EQ(properties().at("shape").value<std::string>(), "auto");
 
-    const dbus::Reply glass = client().call("setGlass", 4.0);
-    ASSERT_TRUE(glass.isError());
-    EXPECT_DOUBLE_EQ(properties().at("glass").value<double>(-1), 0.85);
+    const dbus::Reply radius = client().call("setCornerRadius", int32_t(44));
+    ASSERT_TRUE(radius.isError());
+    EXPECT_EQ(properties().at("cornerRadius").value<int32_t>(-1), 22);
 }
 
 TEST_F(NotchServiceTest, TakesTheShapeAndSwitchesItAsksFor)

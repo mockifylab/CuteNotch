@@ -26,18 +26,6 @@ std::string boolText(bool value)
     return value ? "true" : "false";
 }
 
-std::string numberText(double value)
-{
-    // Whole numbers stay whole and a step of a twentieth stays short: the file
-    // is meant to be read by a person as well as by this.
-    std::string text = std::to_string(value);
-    while (text.find('.') != std::string::npos && text.back() == '0')
-        text.pop_back();
-    if (!text.empty() && text.back() == '.')
-        text.pop_back();
-    return text;
-}
-
 } // namespace
 
 std::string NotchConfig::key(const std::string &name)
@@ -91,9 +79,6 @@ void NotchConfig::apply(const cutefish::base::Settings &file, Values &came)
     const int64_t radius = file.intValue(key("cornerRadius"), came.cornerRadius);
     if (radius >= kLeastCornerRadius && radius <= kMostCornerRadius)
         came.cornerRadius = int(radius);
-    const double glass = file.doubleValue(key("glass"), came.glass);
-    if (glass >= 0.0 && glass <= 1.0)
-        came.glass = glass;
     came.media = file.boolValue(key("media"), came.media);
     came.timers = file.boolValue(key("timers"), came.timers);
     came.assistant = file.boolValue(key("assistant"), came.assistant);
@@ -110,10 +95,10 @@ void NotchConfig::reload()
 {
     const Values before = m_values;
     m_values = read();
-    const std::tuple<bool, std::string, int, int, double> numbers {
-            m_values.enabled, m_values.shape, m_values.expandedWidth, m_values.cornerRadius, m_values.glass};
-    const std::tuple<bool, std::string, int, int, double> was {
-            before.enabled, before.shape, before.expandedWidth, before.cornerRadius, before.glass};
+    const std::tuple<bool, std::string, int, int> numbers {
+            m_values.enabled, m_values.shape, m_values.expandedWidth, m_values.cornerRadius};
+    const std::tuple<bool, std::string, int, int> was {
+            before.enabled, before.shape, before.expandedWidth, before.cornerRadius};
     if (std::get<0>(numbers) != std::get<0>(was))
         changed.emit("enabled");
     if (std::get<1>(numbers) != std::get<1>(was))
@@ -122,8 +107,6 @@ void NotchConfig::reload()
         changed.emit("expandedWidth");
     if (std::get<3>(numbers) != std::get<3>(was))
         changed.emit("cornerRadius");
-    if (std::abs(std::get<4>(numbers) - std::get<4>(was)) > 1e-9)
-        changed.emit("glass");
     for (const auto &[name, now, was] : std::vector<std::tuple<std::string, bool, bool>> {
              {"media", m_values.media, before.media},
              {"timers", m_values.timers, before.timers},
@@ -183,16 +166,6 @@ std::optional<std::string> NotchConfig::setCornerRadius(int value)
     m_values.cornerRadius = value;
     write("cornerRadius", std::to_string(value));
     changed.emit("cornerRadius");
-    return std::nullopt;
-}
-
-std::optional<std::string> NotchConfig::setGlass(double value)
-{
-    if (!(value >= 0.0 && value <= 1.0))
-        return "glass is between 0 and 1";
-    m_values.glass = std::clamp(value, 0.0, 1.0);
-    write("glass", numberText(m_values.glass));
-    changed.emit("glass");
     return std::nullopt;
 }
 

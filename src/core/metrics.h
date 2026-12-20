@@ -38,19 +38,35 @@ inline constexpr double kLargeExtraRadius = 1;
 
 namespace state {
 
-// Every open state keeps the bar's line: the band stays kHeight and the island
-// grows downward from it.
-inline constexpr double kPeekMaxWidth = 380;
-inline constexpr double kPeekHeight = bar::kHeight + 50;
-inline constexpr double kPeekRadius = 18;
-inline constexpr double kPeekShoulder = 13;
+// The card, which is the only thing the band opens into. Measured off the design
+// against the display it hangs from: a little over half its width, and about a
+// third again as wide as it is tall. The page's own width setting overrides the
+// share, and the height follows it so the card keeps its proportions however big
+// it is asked to be.
+// How much of the page's expanded width each page takes, in the order of the
+// card's strip. The height is not in this table: the card is as tall in every page
+// as the width the settings asked for, so a tab change moves the sides only. A page that runs wide — the shelf's cards, a notification's
+// sentence — asks for more than the ring, which is round and needs none. The
+// heights are left alone: the card is as tall as the design has it, whatever page
+// is in it, so a tab change morphs the width and nothing else.
+inline constexpr double kCardWidthShares[] = {
+    1.00, // Music: the record and its words, laid along the card
+    1.03, // Notifications: a sender, a sentence and a time on one line
+    0.92, // Focus: the ring, which needs no width to hold it
+    1.00, // Reminders: the design's own box
+    1.06, // Shelf: the row of cards, which runs further than it stands
+    0.97, // Calendar: seven columns of days
+    0.88, // System: a gauge and its meters, the least of the pages
+};
 
-inline constexpr double kExpandedWidth = 600;
-inline constexpr double kExpandedPageHeight = 150;
-inline constexpr double kExpandedPad = 20;
-inline constexpr double kExpandedHeight = bar::kHeight + kExpandedPageHeight + kExpandedPad;
-inline constexpr double kExpandedRadius = 32;
-inline constexpr double kExpandedShoulder = 22;
+inline constexpr double kCardWidthOfScreen = 0.533;
+inline constexpr double kCardAspect = 0.329;
+inline constexpr double kLeastCardHeight = 196;
+inline constexpr double kCardRadius = 46;
+inline constexpr double kCardShoulder = 26;
+
+// How far from the screen's sides the widest card still leaves desktop to reach.
+inline constexpr double kScreenMargin = 32;
 
 inline constexpr double kVoiceStartWidth = 280;
 inline constexpr double kVoiceMaxWidth = 600;
@@ -67,6 +83,126 @@ inline constexpr int kLeaveCloseMs = 300;
 inline constexpr int kDragOpenDistance = 120;
 
 } // namespace state
+
+// Inside the card. Everything here is measured against a card of kCardDesignWidth
+// and scaled by the view, so a card the page has made narrower or wider keeps the
+// design's proportions rather than its pixel counts.
+namespace card {
+
+inline constexpr double kDesignWidth = 820;
+
+// Measured off the design's own card, which is 820 of these units across. The
+// strip is the pill's line and a little over it: the pill is 36 tall and nearly
+// fills the row, and the card's content begins at the line under it.
+inline constexpr double kStripHeight = 40;
+inline constexpr double kInset = 30;
+inline constexpr double kPillHeight = 36;
+inline constexpr double kIconSize = 21;
+// Every tile in the strip is the same shape: a horizontal box with real rounded
+// corners, not a circle. The tile the page is on is only longer, so it can carry its
+// word. Measured off the reference, where the row of tiles reads as one row of the
+// same pill at two lengths.
+inline constexpr double kTileWidth = 46;
+inline constexpr double kTileRadius = 12;
+// How far the active tile's icon sits from its own edges.
+inline constexpr double kPillPad = 13;
+inline constexpr double kPillIconGap = 9;
+inline constexpr double kPillLabelSize = 19;
+// How much white the tab the page is on carries: the pill is a lightening of the
+// housing rather than a colour of its own. On the housing's black it has to be enough
+// to see the tile's whole outline, not just the icon in it.
+// How much white an inactive tile carries: the same housing lightening as the
+// active pill, only less of it.
+inline constexpr double kTileFill = 0.12;
+inline constexpr double kTabGap = 8;
+inline constexpr double kActivePill = 0.20;
+inline constexpr double kRowFill = 0.07;
+inline constexpr double kRuleAlpha = 0.06;
+
+// The right-hand cluster: the little equaliser, the assistant spark, the date,
+// the time and the gear, in that order, running back from the card's edge.
+inline constexpr double kGearSize = 20;
+inline constexpr double kSparkSize = 18;
+inline constexpr double kMeterWidth = 21;
+inline constexpr double kMeterHeight = 17;
+inline constexpr double kMeterBars = 4;
+inline constexpr double kClusterGap = 14;
+// The day and the hour in the cluster. They are the strip's loudest text after the
+// tab's own word, and the hour is heavier than the day.
+inline constexpr double kDateSize = 18.5;
+inline constexpr double kTimeSize = 20;
+
+// The row of content under the strip. The card's pages start at its line and the
+// pages that hold less than the card keeps to itself sit on the row's own axis.
+inline constexpr double kContentTopGap = 2;
+inline constexpr double kContentBottomPad = 18;
+inline constexpr double kHeaderGap = 20;
+inline constexpr double kHeaderSize = 19;
+
+// Music: the record's square, the line it is on, and the transport under it.
+inline constexpr double kCover = 76;
+inline constexpr double kCoverRadius = 18;
+inline constexpr double kCoverTextGap = 18;
+inline constexpr double kTitleSize = 20.5;
+inline constexpr double kArtistSize = 16.5;
+inline constexpr double kScrubberHeight = 5;
+inline constexpr double kScrubTimeSize = 16;
+inline constexpr double kTransportRow = 46;
+inline constexpr double kTransportButton = 26;
+inline constexpr double kTransportGap = 26;
+inline constexpr double kPlayFace = 30;
+// The lyric column, which takes the right hand of the card and is where the
+// card's width goes when there is a record to show. The line the singer is on is
+// larger than the ones it is between.
+inline constexpr double kLyricsSplit = 0.375;
+inline constexpr double kLyricLine = 38;
+inline constexpr double kLyricSize = 19;
+inline constexpr double kLyricLeadSize = 22;
+inline constexpr double kLyricLines = 4;
+
+// Shelf: the cards dropped and copied, in a row that runs off the card's edge.
+inline constexpr double kItemWidth = 175;
+inline constexpr double kItemHeight = 130;
+inline constexpr double kItemGap = 20;
+inline constexpr double kItemRadius = 18;
+inline constexpr double kSegmentHeight = 34;
+inline constexpr double kToolButton = 36;
+
+// Calendar: the month on the left, the day's events on the right.
+inline constexpr double kWeekday = 38;
+inline constexpr double kDayRow = 30;
+inline constexpr double kEventRow = 34;
+inline constexpr double kEventGap = 8;
+inline constexpr double kEventRadius = 12;
+
+// Focus: the ring on the left, the steppers that set it, the switch on the right,
+// all three on one horizontal line.
+inline constexpr double kRing = 141;
+inline constexpr double kRingStroke = 6;
+inline constexpr double kRingTimeSize = 36;
+inline constexpr double kRingLabelSize = 18;
+inline constexpr double kStepperHeight = 40;
+inline constexpr double kStepperWidth = 192;
+inline constexpr double kStepperGap = 8;
+inline constexpr double kStepperNameSize = 18;
+inline constexpr double kStepperValueSize = 23;
+inline constexpr double kStartWidth = 119;
+inline constexpr double kStartHeight = 48;
+inline constexpr double kStartTextSize = 20;
+
+// Reminders and notifications: one row per thing, with a rule under it.
+inline constexpr double kRowHeight = 44;
+inline constexpr double kCheck = 22;
+inline constexpr double kRowIcon = 25;
+inline constexpr double kRowRadius = 8;
+inline constexpr double kRowSenderSize = 21;
+inline constexpr double kRowBodySize = 18;
+inline constexpr double kRowTimeSize = 16;
+
+// System: the gauge, and the meters beside it.
+inline constexpr double kGauge = 118;
+
+} // namespace card
 
 namespace motion {
 
@@ -92,29 +228,50 @@ inline constexpr int kWidthGlideMs = 360;
 inline constexpr int kHideUpMs = 260;
 inline constexpr int kHideDownMs = 300;
 
+// The card's content lags its housing. The shell starts moving on its own, and
+// 80 ms later the ink begins to grow from 0.85 of its size to full and fade in over
+// the rest. Going the other way the ink keeps up with the housing rather than
+// emptying ahead of it: the boxes are measured off the shape mid-morph, so an ink
+// that is still there recedes into the band, which is what makes the close read as
+// one move rather than as a card emptied and a black box shrinking on its own.
+inline constexpr int kContentDelayMs = 80;
+inline constexpr int kContentRiseMs = 320;
+inline constexpr int kContentFadeMs = 380;
+inline constexpr double kContentScaleFrom = 0.85;
+
+// The visualizer's bars: how many, how fast they settle back, and how much of
+// the card's height they are allowed to take.
+inline constexpr int kVisualizerBars = 12;
+inline constexpr double kVisualizerMaxHeight = 0.72;
+inline constexpr double kVisualizerIdle = 0.12;
+
+// The spring's overshoot, as a share of the size it is aimed at, plus a little
+// over. The window asks for its room once with this on top so the widest frame of
+// the animation still fits it: asking afresh every time the ink grew past the room
+// is what made the island flicker on the way out, once per frame.
+inline constexpr double kOvershoot = 0.037;
+inline constexpr double kRoomHeadroom = 1.06;
+
 } // namespace motion
 
 namespace material {
 
-// Opaque black is the default; glass and clear keep the same shape with a
-// blurred, tinted backdrop. The dark tint end is blur 40 with no sheen.
-inline constexpr double kBlurRadius = 14.0;
+// The housing has no backdrop to speak of: it is the screen's own black, drawn
+// opaque, so nothing of the desktop reads through it and no colour the record
+// carries is washed over it.
 inline constexpr ui::Color kBlackFill {0, 0, 0, 255};
-inline constexpr ui::Color kSmokeTint {8, 10, 13, 56};
-inline constexpr ui::Color kClearTint {5, 6, 9, 18};
-inline constexpr ui::Color kDarkTint {5, 6, 8, 77};
 
-// Hairline rim: white, 1.1 px, brighter at the top than the bottom.
-inline constexpr double kRimWidth = 1.1;
-inline constexpr double kRimAlphaTop = 0.16;
-inline constexpr double kRimAlphaBottom = 0.10;
-inline constexpr double kPillHairlineTop = 0.10;
-inline constexpr double kPillHairlineBottom = 0.04;
+// The housing's own border, drawn inside the silhouette: one pixel of white at
+// eight percent, even all the way round. This is the housing's own edge.
+inline constexpr double kInnerBorder = 1.0;
+inline constexpr double kInnerBorderAlpha = 0.08;
 
-// Lens bends inward 26 px within a 24 px band, with slight chromatic split.
-inline constexpr double kBend = 26.0;
-inline constexpr double kBendBand = 24.0;
-inline constexpr double kChroma = 0.7;
+// The edge light, which the card alone wears: a hairline along the two sides, the
+// floor, and the two concave shoulders where the housing curves out to meet the
+// screen. The line along the top is left out because that line is the display's own
+// edge rather than one the housing has, and nothing spills inward from the hairline.
+inline constexpr double kEdgeLineWidth = 1.4;
+inline constexpr double kEdgeLineAlpha = 0.42;
 
 } // namespace material
 
@@ -182,6 +339,21 @@ inline constexpr double kCoverRadius = 12;
 inline constexpr double kCoverGap = 12;
 inline constexpr double kProgress = 3;
 inline constexpr double kProgressGap = 8;
+
+// The peek's live activity: the cover's own square and the bars beside it, both
+// kept below the band's line so the clock in the middle of it stays clear.
+inline constexpr double kLiveArt = 34;
+inline constexpr double kLiveArtRadius = 9;
+inline constexpr double kLiveGap = 11;
+
+// The card's transport and its waveform. The buttons own a line of their own and
+// the wave the bottom of the card, with the playhead cut into it.
+inline constexpr double kTransport = 26;
+inline constexpr double kTransportGap = 7;
+inline constexpr double kWaveGap = 12;
+inline constexpr double kWaveHeight = 26;
+inline constexpr double kWaveBar = 2;
+inline constexpr int kWaveSamples = 48;
 
 } // namespace layout
 

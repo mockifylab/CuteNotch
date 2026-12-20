@@ -30,6 +30,7 @@ target_compile_options(isle-core PRIVATE -Wall -Wextra)
 
 add_executable(isle-notch
     src/main.cpp
+    src/island/island_glyphs.cpp
     src/island/island_view.cpp
     src/island/island_window.cpp)
 target_link_libraries(isle-notch PRIVATE isle-core Cutefish::Toolkit)
@@ -38,6 +39,7 @@ target_compile_options(isle-notch PRIVATE -Wall -Wextra)
 # The island drawn to a picture, for reviewing the ink without a session socket.
 add_executable(isle-notch-capture
     tools/island_capture.cpp
+    src/island/island_glyphs.cpp
     src/island/island_view.cpp)
 target_link_libraries(isle-notch-capture PRIVATE isle-core Cutefish::Toolkit)
 target_compile_options(isle-notch-capture PRIVATE -Wall -Wextra)

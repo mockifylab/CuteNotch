@@ -59,8 +59,6 @@ private:
                    std::optional<std::string> (NotchConfig::*apply)(bool));
     void addInteger(const std::string &name, std::function<int()> read,
                     std::optional<std::string> (NotchConfig::*apply)(int));
-    void addNumber(const std::string &name, std::function<double()> read,
-                   std::optional<std::string> (NotchConfig::*apply)(double));
     void addText(const std::string &name, std::function<std::string()> read,
                  std::optional<std::string> (NotchConfig::*apply)(const std::string &));
     void addMembers();

@@ -29,8 +29,11 @@ namespace {
 
 constexpr uint64_t kFrameNs = 1000000000;
 constexpr double kFrameSeconds = 0.016;
-// The strip is the menu bar's height, which is what the band must match.
-constexpr int kStripWidth = 640;
+// Wide enough for the design's card, so a frame can be judged whole rather than as
+// the middle of it.
+constexpr int kStripWidth = 1200;
+// How tall a row of the sheet is: the band's line plus the card that hangs from it.
+constexpr int kRowHeight = int(isle::bar::kHeight) + 300;
 
 ui::Image wallpaperOrFallback(const std::string &path, int width, int height)
 {
@@ -94,19 +97,29 @@ struct Frame
 };
 
 // One window, reused: the box and the ink change per frame, as they do on screen.
+// `held` is the room the window is keeping, which is the session's own rule rather
+// than the layout's answer: grown for whatever the springs still have to travel and
+// handed back only once they have landed. A box cut back to the band on the frame the
+// close begins clips the card's ink off mid-move, which is the jump, not the motion.
 Frame shoot(ui::Window &window, isle::IslandView &view, const isle::IslandLayout &layout,
-            const std::string &name, double glass)
+            const std::string &name, ui::SizeF &held)
 {
     const isle::IslandShape shape = layout.shape();
-    const ui::SizeF box = layout.box();
-    const ui::PointF offset = layout.inkOffset();
-    window.resize(box);
+    const ui::SizeF want = layout.box();
+    if (layout.settled())
+        held = want;
+    else {
+        held.width = std::max(held.width, want.width);
+        held.height = std::max(held.height, want.height);
+    }
+    const ui::PointF offset = layout.inkOffsetFor(held);
+    window.resize(held);
     view.setShape(shape);
     view.setGeometry({offset.x, 0, shape.size.width, shape.size.height});
-    view.setGlass(glass);
+    view.setContentProgress(layout.contentProgress());
     // The same silhouette the real window asks the compositor to clip to.
     window.setBodyShape(isle::islandOutline(shape).translated(offset.x, 0));
-    Frame frame {name, window.grab(kFrameNs), offset.x, box.width, shape};
+    Frame frame {name, window.grab(kFrameNs), offset.x, held.width, shape};
     return frame;
 }
 
@@ -157,7 +170,6 @@ int main(int argc, char **argv)
 
     const std::string directory = argv[1];
     const std::string wallpaper = argc > 2 ? argv[2] : std::string();
-    const std::string clock = "9:41 AM";
 
     ui::Window window;
     window.setTitle("Isle Notch");
@@ -165,16 +177,20 @@ int main(int argc, char **argv)
     window.setCastsShadow(false);
     window.setContentView(std::make_unique<ui::View>());
     isle::IslandView &view = *window.contentView()->addChild<isle::IslandView>();
-    view.setClock(clock);
+    // The same moment the design's screenshots were taken.
+    view.setDate("Sun 20 Dec");
+    view.setTime("09:27");
     window.show();
 
     isle::NotchConfig::Values values;
     values.shape = "auto";
-    values.expandedWidth = 420;
+    values.expandedWidth = 720;
+    view.setRoom(double(values.expandedWidth));
     values.cornerRadius = 22;
-    values.glass = 0.85;
 
     std::vector<Frame> frames;
+    // The room the window keeps, shared by every frame: see shoot().
+    ui::SizeF held {};
     std::string dump;
 
     // The band as it sits all day, then the frames of each move.
@@ -184,46 +200,89 @@ int main(int argc, char **argv)
     layout.setContentWidth(isle::bar::kClockAloneWidth);
     layout.setState(isle::IslandState::Compact);
     layout.snap();
-    frames.push_back(shoot(window, view, layout, "band", values.glass));
+    frames.push_back(shoot(window, view, layout, "band", held));
     dump += "band compact settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
 
-    // The music the watcher reports: the card shows it, while the band and the
-    // peek are too short for the block and keep the clock.
+    // The music the watcher reports: the card shows it, while the band is too short
+    // for anything but its own line.
     const std::string art = writeCover(directory);
     view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
 
-    const std::pair<const char *, isle::IslandState> moves[] = {
-        {"peek", isle::IslandState::Peek},
-        {"card", isle::IslandState::Expanded},
-    };
-    for (const auto &[prefix, state] : moves) {
-        layout.setState(state);
+    isle::Telemetry machine;
+    machine.cpu = 0.28;
+    machine.memory = 0.61;
+    machine.battery = 74;
+    machine.charging = false;
+    machine.network = "wlan0";
+    machine.brightness = 0.6;
+    machine.volume = 0.45;
+    view.setTelemetry(machine);
+
+    // The band opens straight into the card: one move, and the frames of it.
+    {
+        layout.setState(isle::IslandState::Expanded);
         int step = 0;
         for (int i = 0; i < 60; ++i) {
             const bool moving = layout.advance(kFrameSeconds);
             // Six frames of the move, then the landing.
             if (i % 8 == 0 || !moving) {
                 char name[64];
-                std::snprintf(name, sizeof(name), "%s-%02d", prefix, step++);
-                frames.push_back(shoot(window, view, layout, name, values.glass));
+                std::snprintf(name, sizeof(name), "card-%02d", step++);
+                frames.push_back(shoot(window, view, layout, name, held));
             }
             if (!moving)
                 break;
         }
-        dump += std::string(prefix) + " settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
+        dump += "card settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
     }
 
     // The card's music at rest: the cover, a track with no art at all, and one
     // whose title is too long for the column.
-    frames.push_back(shoot(window, view, layout, "media-card", values.glass));
+    frames.push_back(shoot(window, view, layout, "media-card", held));
     view.setNowPlaying(track("", "Midnight Patrol", "The Isles"));
-    frames.push_back(shoot(window, view, layout, "media-no-art", values.glass));
+    frames.push_back(shoot(window, view, layout, "media-no-art", held));
     view.setNowPlaying(track(art, "A Title Far Too Long For This Card To Hold",
                              "An Artist With A Long Name As Well"));
-    frames.push_back(shoot(window, view, layout, "media-long", values.glass));
+    frames.push_back(shoot(window, view, layout, "media-long", held));
     view.setNowPlaying({});
+    frames.push_back(shoot(window, view, layout, "media-none", held));
 
-    // The three idle shapes and the glass slider's ends, at rest.
+    // One frame per page, so each can be set against its own screenshot. The card
+    // is already landed, so only the page changes.
+    const std::pair<const char *, isle::Tab> pages[] = {
+        {"tab-music", isle::Tab::Music},
+        {"tab-notifications", isle::Tab::Notifications},
+        {"tab-focus", isle::Tab::Focus},
+        {"tab-reminders", isle::Tab::Reminders},
+        {"tab-shelf", isle::Tab::Shelf},
+        {"tab-calendar", isle::Tab::Calendar},
+        {"tab-system", isle::Tab::System},
+    };
+    for (const auto &[name, tab] : pages) {
+        view.setTab(tab);
+        frames.push_back(shoot(window, view, layout, name, held));
+    }
+    view.setTab(isle::Tab::Music);
+    view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
+
+    // The way back, frame by frame: the close judged against the open it reverses.
+    {
+        layout.setState(isle::IslandState::Compact);
+        int step = 0;
+        for (int i = 0; i < 60; ++i) {
+            const bool moving = layout.advance(kFrameSeconds);
+            if (i % 6 == 0 || !moving) {
+                char name[64];
+                std::snprintf(name, sizeof(name), "back-%02d", step++);
+                frames.push_back(shoot(window, view, layout, name, held));
+            }
+            if (!moving)
+                break;
+        }
+        dump += "back settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
+    }
+
+    // The three idle shapes, at rest.
     for (const char *shape : {"compact", "auto", "wide"}) {
         values.shape = shape;
         layout.setSettings(values);
@@ -232,18 +291,13 @@ int main(int argc, char **argv)
                                                                    : isle::bar::kHangingWidth));
         layout.setState(isle::IslandState::Compact);
         layout.snap();
-        frames.push_back(shoot(window, view, layout, std::string("shape-") + shape, values.glass));
-    }
-    for (const double glass : {0.0, 0.5, 1.0}) {
-        char name[32];
-        std::snprintf(name, sizeof(name), "glass-%02d", int(glass * 100));
-        frames.push_back(shoot(window, view, layout, name, glass));
+        frames.push_back(shoot(window, view, layout, std::string("shape-") + shape, held));
     }
 
     // The tab the island leaves when it is turned off.
     layout.setState(isle::IslandState::Rest);
     layout.snap();
-    frames.push_back(shoot(window, view, layout, "rest-tab", values.glass));
+    frames.push_back(shoot(window, view, layout, "rest-tab", held));
 
     int written = 0;
     for (const Frame &frame : frames) {
@@ -260,12 +314,11 @@ int main(int argc, char **argv)
     }
 
     // One strip with every frame in it, each hung from a bar-height line.
-    const int rowHeight = int(isle::bar::kHeight) + 210;
-    ui::Image strip = wallpaperOrFallback(wallpaper, kStripWidth, rowHeight);
-    ui::Image sheet(kStripWidth, rowHeight * int(frames.size()));
+    ui::Image strip = wallpaperOrFallback(wallpaper, kStripWidth, kRowHeight);
+    ui::Image sheet(kStripWidth, kRowHeight * int(frames.size()));
     for (size_t i = 0; i < frames.size(); ++i) {
-        const int top = int(i) * rowHeight;
-        for (int y = 0; y < rowHeight; ++y)
+        const int top = int(i) * kRowHeight;
+        for (int y = 0; y < kRowHeight; ++y)
             for (int x = 0; x < kStripWidth; ++x)
                 sheet.bits()[size_t(top + y) * kStripWidth + x] =
                     strip.bits()[size_t(y) * kStripWidth + x];
@@ -287,7 +340,7 @@ int main(int argc, char **argv)
     for (const Frame &frame : frames) {
         if (!frame.name.starts_with("media-") || frame.ink.isNull())
             continue;
-        ui::Image over = wallpaperOrFallback(wallpaper, kStripWidth, rowHeight);
+        ui::Image over = wallpaperOrFallback(wallpaper, kStripWidth, kRowHeight);
         blend(over, frame.ink, (kStripWidth - frame.ink.width()) / 2, 0);
         over.savePng(directory + "/" + frame.name + "-over.png");
     }

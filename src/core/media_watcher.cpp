@@ -308,8 +308,41 @@ void MediaWatcher::pollPosition()
         m_position->stop();
 }
 
-void MediaWatcher::publish()
+// The controls are sent rather than called and waited for: the island has no
+// business blocking its own frame on a player's answer, and every one of them
+// shows up again as a PropertiesChanged it is already listening to. A player that
+// does not implement one simply does not move.
+bool MediaWatcher::playPause()
 {
+    if (!m_bus || m_service.empty())
+        return false;
+    cutefish::base::dbus::Proxy player(m_bus, m_service, kObjectPath, kPlayerInterface);
+    return player.send("PlayPause");
+}
+
+bool MediaWatcher::skip(bool next)
+{
+    if (!m_bus || m_service.empty())
+        return false;
+    cutefish::base::dbus::Proxy player(m_bus, m_service, kObjectPath, kPlayerInterface);
+    return player.send(next ? "Next" : "Previous");
+}
+
+bool MediaWatcher::seekBy(std::int64_t microseconds)
+{
+    if (!m_bus || m_service.empty())
+        return false;
+    cutefish::base::dbus::Proxy player(m_bus, m_service, kObjectPath, kPlayerInterface);
+    if (!player.send("Seek", microseconds))
+        return false;
+    // Say so at once rather than wait for the player to notice: the card's own
+    // position is what the playhead is drawn from.
+    m_now.positionUs = std::max<std::int64_t>(0, m_now.positionUs + microseconds);
+    publish();
+    return true;
+}
+
+void MediaWatcher::publish(){
     const bool same = m_published.valid == m_now.valid && m_published.playing == m_now.playing
             && m_published.title == m_now.title && m_published.artist == m_now.artist
             && m_published.album == m_now.album && m_published.player == m_now.player
