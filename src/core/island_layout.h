@@ -68,6 +68,13 @@ public:
     // from the left.
     ui::PointF inkOffset() const;
 
+    // The same two measured across a box the window is actually holding, which is
+    // wider than box() while a closing card has not given its room back yet. Centring
+    // on the box rather than on the ink is what keeps the island from sliding as the
+    // springs run.
+    ui::PointF originFor(ui::SizeF box) const;
+    ui::PointF inkOffsetFor(ui::SizeF box) const;
+
 private:
     double idleWidth() const;
     double widthFor(IslandState state) const;

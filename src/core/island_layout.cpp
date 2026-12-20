@@ -196,7 +196,11 @@ ui::SizeF IslandLayout::box() const
 
 ui::PointF IslandLayout::origin() const
 {
-    const ui::SizeF here = box();
+    return originFor(box());
+}
+
+ui::PointF IslandLayout::originFor(ui::SizeF here) const
+{
     // The box's top left in the compositor's global coordinates: centred across
     // its output and flush with that output's top edge, wherever it sits.
     return {m_outputOrigin.x + (m_output.width - here.width) / 2.0, m_outputOrigin.y};
@@ -204,9 +208,13 @@ ui::PointF IslandLayout::origin() const
 
 ui::PointF IslandLayout::inkOffset() const
 {
+    return inkOffsetFor(box());
+}
+
+ui::PointF IslandLayout::inkOffsetFor(ui::SizeF here) const
+{
     // Centred across the box, and always at its top: the island hangs from the
     // screen's edge, so an ink shorter than its box leaves the room below it.
-    const ui::SizeF here = box();
     return {(here.width - shape().size.width) / 2.0, 0};
 }
 

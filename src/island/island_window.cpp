@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -19,6 +20,10 @@ namespace {
 // A frame at the display's usual rate; the springs clamp a long one themselves.
 constexpr auto kFrame = std::chrono::milliseconds(16);
 constexpr double kFrameSeconds = 0.016;
+
+// How long to keep drawing after asking for a room the compositor has not granted
+// yet, so a configure that lands late still gets its ink centred on it.
+constexpr int kRoomGraceFrames = 10;
 
 } // namespace
 
@@ -63,6 +68,11 @@ bool IslandWindow::open(const std::string &screenName)
     m_window->setCastsShadow(false);
     m_window->setAlwaysOnTop(true);
     m_window->setLevel(ui::WindowLevel::AboveDock);
+    // The island hangs from the middle of its output, so a resize of any state is a
+    // resize about that middle. Asking the compositor to anchor the centre is what
+    // keeps the band in place while the card around it grows and shrinks, which no
+    // amount of repositioning from here could match frame for frame.
+    m_window->setResizeAroundCenter(true);
     m_window->setBackgroundColor(ui::Color {0, 0, 0, 0});
     m_window->setContentView(std::make_unique<ui::View>());
 
@@ -73,11 +83,14 @@ bool IslandWindow::open(const std::string &screenName)
 
     m_layout.setState(m_hidden ? IslandState::Rest : IslandState::Compact);
     m_layout.snap();
-    m_box = m_layout.box();
-    m_window->resize(m_box);
+    reserveRoom(m_layout.box());
     commit();
     followMedia();
+    // The compositor only says where the island ended up once it has put it there,
+    // which is the moment the place is worth asking for again.
+    m_window->onScreenPositionChanged = [this] { commit(); };
     m_window->show();
+    commit();
     m_window->setInputTransparent(m_hidden);
     m_window->setOpacity(m_hidden ? 0.0 : 1.0);
 
@@ -87,12 +100,26 @@ bool IslandWindow::open(const std::string &screenName)
         m_screens = app->screensChanged.connect([this, screenName] {
             if (!aimAt(screenName) || !m_window)
                 return;
-            m_box = m_layout.box();
-            m_window->resize(m_box);
+            reserveRoom(m_layout.box());
             commit();
         });
     }
     return true;
+}
+
+// The room the window holds on screen. Asking for it is a request rather than an
+// order: the compositor configures a window back to the size it already knows, and
+// the toolkit keeps that size unless the window's own limits rule it out. So both
+// limits travel with the resize, which is also what tells the compositor the island
+// grew. Without them the band keeps the width it mapped with while the ink moves to
+// the middle of a card's room, and only its right edge is left on screen.
+void IslandWindow::reserveRoom(ui::SizeF box)
+{
+    m_box = box;
+    m_grace = kRoomGraceFrames;
+    m_window->setMinimumSize(box);
+    m_window->setMaximumSize(box);
+    m_window->resize(box);
 }
 
 // The screen's own size, not the work area: the bar's strip is exactly where the
@@ -203,35 +230,41 @@ void IslandWindow::setState(IslandState state)
     if (m_layout.state() == state)
         return;
     m_layout.setState(state);
-    // While the shape moves the pointer goes through the box, so the strip the card
-    // has not filled yet does not swallow a click meant for the bar.
-    if (m_window)
-        m_window->setInputTransparent(true);
-    commit();
     // The room is asked for before the ink moves into it, so one configure covers
-    // the whole animation.
-    if (m_window && m_box != m_layout.box()) {
-        m_box = m_layout.box();
-        m_window->resize(m_box);
-    }
+    // the whole animation. Asking first is also what keeps the ink on screen: the
+    // card is clipped to the surface, and the box the ink is centred in is already
+    // the one it is growing towards.
+    if (m_window && m_box != m_layout.box())
+        reserveRoom(m_layout.box());
+    commit();
     m_frame.start(kFrame);
 }
 
 void IslandWindow::tick()
 {
     const bool moving = m_layout.advance(kFrameSeconds);
+    if (!m_window)
+        return;
+    // The room keeps up with the ink the moment it is exceeded, which is what the
+    // spring's overshoot needs, and is only given back once everything has come to
+    // rest so a closing card never clips the way down.
+    const ui::SizeF want = m_layout.box();
+    if (want.width > m_box.width || want.height > m_box.height)
+        reserveRoom(want);
+    else if (!moving && m_box != want)
+        reserveRoom(want);
     commit();
+    // The room asked for is not yet the room held until the configure says so, and
+    // the ink has to be centred on the one that arrives rather than the one hoped
+    // for; a few more frames cover the round trip.
+    if (m_box != m_window->size() && m_grace > 0) {
+        --m_grace;
+        return;
+    }
     if (moving)
         return;
     m_frame.stop();
-    // A card that closed hands its room back once the ink is inside it again.
-    if (m_window && m_box != m_layout.box()) {
-        m_box = m_layout.box();
-        m_window->resize(m_box);
-        m_window->setScreenPosition(m_layout.origin());
-    }
-    if (m_window)
-        m_window->setInputTransparent(m_hidden);
+    m_window->setInputTransparent(m_hidden);
 }
 
 void IslandWindow::commit()
@@ -239,11 +272,14 @@ void IslandWindow::commit()
     if (!m_window || !m_view)
         return;
     const IslandShape shape = m_layout.shape();
-    const ui::PointF offset = m_layout.inkOffset();
+    // Everything is centred on the room the window actually holds rather than the one
+    // it asked for: the two differ while a configure is in flight, and centring on the
+    // wrong of them slides the island sideways mid-animation.
+    const ui::SizeF room = m_window->size();
+    const ui::PointF offset = m_layout.inkOffsetFor(room);
     m_view->setShape(shape);
     // The ink hangs from the top edge and stays centred across the box as it grows.
     m_view->setGeometry({offset.x, 0, shape.size.width, shape.size.height});
-    m_box = m_layout.box();
 
     // The outline the compositor blurs behind, in the window's own coordinates.
     const ui::Path outline = islandOutline(shape).translated(offset.x, 0);
@@ -263,7 +299,24 @@ void IslandWindow::commit()
         material.rim = material::kRimWidth;
         m_window->setBackgroundGlass(material);
     }
-    m_placed = m_window->setScreenPosition(m_layout.origin());
+    // The place is asked for whenever the island is not where it belongs, which is
+    // the middle of its output flush with its top edge: a request made before the
+    // window is mapped goes nowhere, and the compositor places a window of its own
+    // accord until told otherwise. Measured across the middle rather than the corner
+    // so a resize in flight, which moves the corner and not the island, asks for
+    // nothing; the centre anchor is what carries the island through it.
+    const ui::PointF at = m_layout.originFor(room);
+    const double middle = at.x + room.width / 2.0;
+    const auto here = m_window->screenPosition();
+    const bool astray = !here || std::abs(here->x + room.width / 2.0 - middle) > 1.0
+            || std::abs(here->y - at.y) > 1.0;
+    const bool moved = here && (!m_seen
+            || std::abs(here->x - m_seen->x) > 1.0 || std::abs(here->y - m_seen->y) > 1.0);
+    if (astray && (moved || !m_asked)) {
+        m_asked = true;
+        m_seen = here;
+        m_placed = m_window->setScreenPosition(at);
+    }
 }
 
 } // namespace cutefish::isle

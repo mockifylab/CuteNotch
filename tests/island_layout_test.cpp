@@ -203,3 +203,24 @@ TEST(IslandLayout, TheMotionIsTheDesignsBounceAndLands)
     EXPECT_TRUE(layout.settled());
     EXPECT_NEAR(layout.shape().size.width, double(settings().expandedWidth), 0.3);
 }
+
+TEST(IslandLayout, TheInkStaysPutWhicheverBoxTheWindowHolds)
+{
+    IslandLayout layout;
+    layout.setOutput({1920, 1080});
+    layout.setState(IslandState::Expanded);
+    layout.snap();
+    const cutefish::ui::SizeF room = layout.box();
+
+    // A closing card is smaller than the room it has not handed back yet. Where the
+    // ink lands on the screen may not depend on which of the two it is measured
+    // against, or the island slides sideways while the springs run.
+    layout.setState(IslandState::Compact);
+    layout.snap();
+    ASSERT_GT(room.width, layout.box().width);
+
+    EXPECT_DOUBLE_EQ(layout.originFor(room).x + layout.inkOffsetFor(room).x,
+                     layout.origin().x + layout.inkOffset().x);
+    EXPECT_DOUBLE_EQ(layout.originFor(room).y, layout.origin().y);
+    EXPECT_DOUBLE_EQ(layout.inkOffsetFor(room).y, 0);
+}

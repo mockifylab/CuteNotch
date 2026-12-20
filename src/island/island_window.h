@@ -3,6 +3,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/signal.h"
@@ -65,6 +66,9 @@ private:
     void setState(IslandState state);
     // One frame of spring motion; ends the timer once the shape has landed.
     void tick();
+    // The room the window asks the compositor to hold, which is a request the
+    // limits have to make good: see reserveRoom.
+    void reserveRoom(ui::SizeF box);
     // Asks for the box and the place, then draws the ink into it.
     void commit();
 
@@ -83,6 +87,12 @@ private:
     cutefish::base::Subscription m_mediaChanged;
 
     ui::SizeF m_box {0, 0};
+    // Where the compositor last said the island was, which is what a place is asked
+    // for or left alone against.
+    std::optional<ui::PointF> m_seen;
+    bool m_asked = false;
+    // Frames to keep drawing while an asked-for room has not arrived yet.
+    int m_grace = 0;
     bool m_hidden = false;
     bool m_placed = false;
     std::string m_screen;
