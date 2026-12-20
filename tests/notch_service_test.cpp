@@ -207,7 +207,7 @@ TEST(NotchServiceStandalone, KeepsItsSettingsWithoutABus)
     NotchService service(config, nullptr);
     EXPECT_FALSE(service.serve());
     EXPECT_FALSE(service.isServing());
-    EXPECT_EQ(service.menuBarHeight(), 26);
+    EXPECT_EQ(service.menuBarHeight(), int(bar::kHeight));
     std::remove(path.c_str());
     ::rmdir(directory.c_str());
 }
@@ -225,7 +225,7 @@ TEST_F(NotchServiceTest, ServesEveryPropertyTheWindowReads)
     EXPECT_DOUBLE_EQ(all.at("glass").value<double>(-1), 0.85);
     EXPECT_EQ(all.at("shelfDays").value<int32_t>(-1), 7);
     // The band is as tall as the menu bar, which is what the page reads out.
-    EXPECT_EQ(all.at("height").value<int32_t>(-1), 26);
+    EXPECT_EQ(all.at("height").value<int32_t>(-1), int(bar::kHeight));
 }
 
 TEST_F(NotchServiceTest, WritesWhatTheWindowSetsIntoItsOwnFile)

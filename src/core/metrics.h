@@ -15,7 +15,7 @@ namespace bar {
 // The island is flush with the screen edge, stacked above the menu bar, and
 // exactly as tall as it: this is the compositor's MenuBarWindow::kHeight, and
 // changing one without the other shows as a step at the bar's line.
-inline constexpr double kHeight = 26;
+inline constexpr double kHeight = 28;
 
 // In-bar: kHeight tall band, 158 wide across the body, corner 10, shoulder 7.
 inline constexpr double kInBarHeight = kHeight;
