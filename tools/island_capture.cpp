@@ -9,6 +9,7 @@
 
 #include "core/island_layout.h"
 #include "core/metrics.h"
+#include "core/update_checker.h"
 #include "island/island_view.h"
 #include "ui/application.h"
 #include "ui/image.h"
@@ -17,7 +18,7 @@
 
 using namespace cutefish;
 
-// island-capture DIR [WALLPAPER]
+// island-capture DIR [WALLPAPER] [RELEASE WORDS]
 //
 // Draws the island the way the session would: its ink over a real wallpaper, at a
 // strip the width of the menu bar, for every state and for the frames the springs
@@ -170,6 +171,7 @@ int main(int argc, char **argv)
 
     const std::string directory = argv[1];
     const std::string wallpaper = argc > 2 ? argv[2] : std::string();
+    const std::string release = argc > 3 ? argv[3] : std::string("Check for updates");
 
     ui::Window window;
     window.setTitle("Isle Notch");
@@ -254,6 +256,10 @@ int main(int argc, char **argv)
     // The record is back for the pages, which are judged with a track on the machine
     // rather than with the card's own empty state.
     view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
+
+    // What the settings page says about its own release, so its header is judged with
+    // the real words in it rather than with both slots empty.
+    view.setRelease(isle::kVersion, release);
 
     // One frame per page, so each can be set against its own screenshot. The card
     // is already landed, so only the page changes — and a page changes the ink's width

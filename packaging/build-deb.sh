@@ -37,6 +37,21 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cp -a "$staged" "$work/root"
 
+# Where to look for releases belongs to whoever builds the island, so it goes into the
+# packaged defaults here rather than into anyone's settings file. The staged tree in
+# the repository keeps its empty value: a reader should not find somebody else's
+# repository name committed to it.
+repo="${ISLE_NOTCH_REPO:-}"
+if [[ -n "$repo" ]]; then
+    if [[ ! "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+        echo "build-deb: ISLE_NOTCH_REPO wants owner/name, got '$repo'" >&2
+        exit 1
+    fi
+    sed -i "s|^updateRepo=.*|updateRepo=$repo|" \
+        "$work/root/usr/share/cutefish/isle-notch/defaults.conf"
+    echo "build-deb: the island will check $repo for releases"
+fi
+
 size="$(du -sk "$work/root" | cut -f1)"
 mkdir -p "$work/root/DEBIAN"
 sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$arch/" -e "s/@SIZE@/$size/" \

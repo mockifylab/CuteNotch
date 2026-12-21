@@ -770,7 +770,10 @@ void IslandWindow::tellRelease()
         break;
     }
     case UpdateChecker::Phase::Unconfigured:
-        word = "Set updateRepo";
+        // A result rather than an instruction: the card has no field to type a
+        // repository into, so saying "set it here" would point at a control that is
+        // not there. Where to name it is the log's and the README's business.
+        word = "No repository";
         break;
     case UpdateChecker::Phase::Offline:
         word = "No network";

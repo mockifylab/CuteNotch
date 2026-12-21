@@ -147,6 +147,17 @@ did not mean. Versions are compared a number at a time, so `0.10.0` is newer tha
 `0.9.0`, a leading `v` means nothing, and a release is newer than the look-ahead
 that came before it.
 
+The usual way to name the repository is at build time, since whoever builds the
+island is the one who knows where it is published:
+
+```sh
+ISLE_NOTCH_REPO=yourname/isle-notch packaging/build-deb.sh
+```
+
+That fills `updateRepo` into the packaged defaults, so every install of that
+package checks your repository with nothing set by hand. A person's own file still
+wins over it.
+
 ## Placement
 
 The island sits over the panels, along a screen's top edge — placement the window
