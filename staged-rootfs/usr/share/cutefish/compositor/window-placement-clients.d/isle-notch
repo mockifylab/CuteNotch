@@ -1,0 +1,4 @@
+# The island places its own window along the top edge, which the compositor only
+# allows to executables named here. One absolute path per line; a file per program,
+# so replacing the notch never means rebuilding the compositor.
+/usr/bin/isle-notch

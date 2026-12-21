@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- The plate every Cutefish app icon sits on. -->
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#fff"/>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="none" stroke="#000" stroke-width=".3" opacity=".07"/>
+  <!-- The screen, with the island dropped in from its top edge the way the real one sits. -->
+  <rect x="13" y="15" width="38" height="36" rx="7" fill="#141419"/>
+  <path d="M13 22h38" stroke="#fff" stroke-width=".7" opacity=".12"/>
+  <rect x="24" y="10" width="16" height="9" rx="4.5" fill="#000" stroke="#fff" stroke-width=".7" stroke-opacity=".35"/>
+  <circle cx="36" cy="14.5" r="1.5" fill="#2f3540"/>
+  <!-- The card the island opens into: a title, a rule, and the three rows it holds. -->
+  <rect x="22" y="27" width="20" height="17" rx="5" fill="#1d1d24" stroke="#fff" stroke-width=".7" stroke-opacity=".2"/>
+  <rect x="26" y="31" width="12" height="1.8" rx=".9" fill="#e8e8ef" opacity=".85"/>
+  <rect x="26" y="35.5" width="8" height="1.4" rx=".7" fill="#8b8b98"/>
+  <rect x="26" y="39" width="10" height="1.4" rx=".7" fill="#8b8b98" opacity=".7"/>
+</svg>

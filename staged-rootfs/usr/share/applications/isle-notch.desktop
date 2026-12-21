@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Isle Notch
+GenericName=Dynamic island
+Comment=Set the island along the top edge and check for its updates
+Exec=/usr/bin/isle-notch --settings
+Icon=isle-notch
+Terminal=false
+StartupNotify=false
+NoDisplay=false
+OnlyShowIn=Cutefish;
+Categories=Settings;DesktopSettings;
+Keywords=notch;island;dynamic island;update;version;
+X-Cutefish-Component=isle-notch

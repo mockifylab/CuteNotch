@@ -116,7 +116,10 @@ done
 echo "isle-notch install: $placed placed, $skipped left alone. Manifest: $manifest"
 echo
 echo "To take it back off: sudo $0 --revert"
-echo "To run the island now: isle-notch --help"
+echo "To open its settings: isle-notch --settings, or the Isle Notch entry"
+echo
 echo "Note: the island places itself along the top edge, which the compositor allows"
-echo "by executable. The Cutefish compositor shipped from this tree lists"
-echo "/usr/bin/isle-notch; an older one needs --window-placement-client /usr/bin/isle-notch."
+echo "by executable path. This package names /usr/bin/isle-notch in"
+echo "/usr/share/cutefish/compositor/window-placement-clients.d, which a compositor"
+echo "that reads that directory grants on its own; an older one needs"
+echo "--window-placement-client /usr/bin/isle-notch."
