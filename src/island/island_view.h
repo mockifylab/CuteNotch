@@ -127,10 +127,18 @@ public:
     void setPrefs(const Prefs &came);
     const Prefs &prefs() const { return m_prefs; }
 
+    // What the island's own page says about its release: the version it is, and the
+    // word on the pill. The window words it, so the card never has to know what a
+    // repository answered. An empty pill takes the pill out of the header.
+    void setRelease(const std::string &version, const std::string &action);
+
     // Whether the island is showing the card rather than the band.
     bool showsCard() const;
     Tab tab() const { return m_tab; }
     void setTab(Tab tab);
+    // Opens the island's own page from wherever the card stands, which is what the
+    // strip's gear does and what the app entry asks the running island for.
+    void openSettings();
 
     // The Focus page's own state, which the card keeps rather than the settings:
     // it is a timer, not a preference.
@@ -151,6 +159,8 @@ public:
     // went. The window writes it and reads the file back, which is what answers.
     std::function<void(Pref, bool)> onPref;
     std::function<void(int days)> onShelfDays;
+    // The pill on the island's own page, which asks for news of a newer island.
+    std::function<void()> onCheckUpdates;
     std::function<void(Tab)> onTabPicked;
 
 protected:
@@ -301,6 +311,9 @@ private:
     NowPlaying m_media;
     Telemetry m_telemetry;
     Prefs m_prefs;
+    // The release line on the island's own page, as words the window chose.
+    std::string m_version;
+    std::string m_releaseAction;
     ui::Image m_cover;
     std::vector<double> m_wave;
     std::optional<std::string> m_coverLoadedFor;

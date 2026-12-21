@@ -52,6 +52,12 @@ public:
     void setMenuBarHeight(int height);
     int menuBarHeight() const { return m_height; }
 
+    // What the notch does when something outside it asks, rather than a setting:
+    // the card's own page is opened, and a check for a newer island is started.
+    // The window answers them; with nobody to answer, asking simply fails.
+    std::function<void()> onOpenSettings;
+    std::function<bool()> onCheckUpdates;
+
 private:
     // One setting, in the three places it appears: the property, the setter, and
     // the text the change signal carries.

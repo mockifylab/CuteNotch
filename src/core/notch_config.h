@@ -40,6 +40,9 @@ public:
         bool indicator = true;
         bool shelf = true;
         int shelfDays = 7;
+        // Where the island's releases are published, as "owner/name". Empty means
+        // nobody has said yet, which the settings page says rather than guesses.
+        std::string updateRepo;
     };
 
     // The file the notch keeps its settings in.
@@ -64,6 +67,7 @@ public:
     bool indicator() const { return m_values.indicator; }
     bool shelf() const { return m_values.shelf; }
     int shelfDays() const { return m_values.shelfDays; }
+    const std::string &updateRepo() const { return m_values.updateRepo; }
 
     // Follows the file, so a change the settings window made arrives while the
     // notch runs. The directory has to exist, which it does once the session has
@@ -90,6 +94,7 @@ public:
     std::optional<std::string> setIndicator(bool value);
     std::optional<std::string> setShelf(bool value);
     std::optional<std::string> setShelfDays(int value);
+    std::optional<std::string> setUpdateRepo(const std::string &value);
 
     // The name of each setting that changed, as the interface calls it:
     // "expandedWidth", "shape", and the rest.
@@ -102,6 +107,9 @@ public:
     static constexpr int kMostCornerRadius = 28;
     static constexpr int kLeastShelfDays = 1;
     static constexpr int kMostShelfDays = 30;
+    // Long enough for any repository's name, short enough that a hand edit cannot
+    // turn the setting into a request nobody meant to make.
+    static constexpr int kMostUpdateRepoLength = 160;
 
     // Where the packaged defaults live, so the desktop can retune the island
     // without writing into anyone's home directory.

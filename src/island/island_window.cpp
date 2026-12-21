@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/dbus.h"
+#include "base/logging.h"
 #include "core/metrics.h"
 #include "island/island_view.h"
 #include "ui/application.h"
@@ -34,6 +35,8 @@ constexpr int kRoomGraceFrames = 10;
 // How often the machine is asked what it is doing. The card's System page is a
 // readout, not a monitor, and one a second is more than enough for that.
 constexpr auto kMachine = std::chrono::seconds(1);
+
+cutefish::base::LogCategory cfIsle("cutefish.isle-notch");
 
 double firstNumber(const std::string &line, size_t skip)
 {
@@ -370,6 +373,24 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     m_frame.onTimeout = [this] { tick(); };
     m_watch.onTimeout = [this] { watchMachine(); };
     followMedia();
+
+    // What this island is, and whether a newer one has been published. The answer is
+    // shown nowhere but the island's own page, and nothing is written or replaced by it.
+    m_release.installed = kVersion;
+    m_updates = std::make_unique<UpdateChecker>();
+    m_updates->onReport = [this](const UpdateChecker::Report &came) {
+        m_release = came;
+        if (came.phase == UpdateChecker::Phase::Available) {
+            CF_INFO(cfIsle) << "island " << came.latest << " is published at " << came.url;
+        } else if (!came.detail.empty()) {
+            CF_INFO(cfIsle) << "update check: " << came.detail;
+        }
+        tellRelease();
+    };
+    // The app entry and a second notch both end here rather than starting another island:
+    // the running one is asked to open its own page.
+    m_service.onOpenSettings = [this] { showSettings(); };
+    m_service.onCheckUpdates = [this] { return checkForUpdates(); };
 }
 
 IslandWindow::~IslandWindow()
@@ -449,6 +470,9 @@ bool IslandWindow::open(const std::string &screenName)
     // same page drawn from what the file now holds.
     m_view->onPref = [this](Pref which, bool value) { writePref(which, value); };
     m_view->onShelfDays = [this](int days) { writeShelfDays(days); };
+    // The pill on the island's own page, which asks the same question the app entry and
+    // the bus do; a check already running simply says so.
+    m_view->onCheckUpdates = [this] { checkForUpdates(); };
     // A tab the card picked is a page becoming another, and each page asks for its
     // own room, so the card morphs into the new size through the same two springs
     // that open it. The room is asked for first, as everywhere else, so one
@@ -465,6 +489,7 @@ bool IslandWindow::open(const std::string &screenName)
 
     setCardExtent(m_view->tab());
     followPrefs();
+    tellRelease();
     m_layout.setState(m_hidden ? IslandState::Rest : IslandState::Compact);
     m_layout.snap();
     reserveRoom(m_layout.box());
@@ -688,6 +713,76 @@ void IslandWindow::writeShelfDays(int days)
     if (m_config.setShelfDays(days))
         return;
     followPrefs();
+}
+
+// Asks the repository the island was told to look at. Nothing here installs: the answer
+// is a word on the card's own page and a line in the log, and taking the newer island is
+// the person's to do.
+bool IslandWindow::checkForUpdates()
+{
+    if (!m_updates || m_updates->isChecking())
+        return false;
+    m_release.phase = UpdateChecker::Phase::Checking;
+    tellRelease();
+    return m_updates->check(m_config.updateRepo());
+}
+
+// Opens the island's own page, which is the only place its affairs are kept. A card that
+// is closed is opened first, because a page nobody can see is not an answer to being
+// asked for it.
+void IslandWindow::showSettings()
+{
+    if (!m_view || m_hidden)
+        return;
+    m_view->openSettings();
+    setCardExtent(Tab::Settings);
+    if (m_layout.state() != IslandState::Expanded) {
+        m_pinned = true;
+        setState(IslandState::Expanded);
+    }
+    if (m_window && m_box != m_layout.box())
+        reserveRoom(m_layout.box());
+    commit();
+    m_frame.start(kFrame);
+}
+
+// What the page says about the island's release. Each answer is a thing a person can act
+// on, rather than a state they have to look up the meaning of.
+void IslandWindow::tellRelease()
+{
+    if (!m_view)
+        return;
+    std::string word;
+    switch (m_release.phase) {
+    case UpdateChecker::Phase::Checking:
+        // Three dots rather than one ellipsis, as everywhere else on the card: the
+        // page's text has stayed in the glyphs every font is sure to carry.
+        word = "Checking...";
+        break;
+    case UpdateChecker::Phase::Current:
+        word = "Up to date";
+        break;
+    case UpdateChecker::Phase::Available: {
+        std::string tag = m_release.latest;
+        if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V'))
+            tag.erase(tag.begin());
+        word = "Update " + tag;
+        break;
+    }
+    case UpdateChecker::Phase::Unconfigured:
+        word = "Set updateRepo";
+        break;
+    case UpdateChecker::Phase::Offline:
+        word = "No network";
+        break;
+    case UpdateChecker::Phase::Failed:
+        word = "Nothing found";
+        break;
+    case UpdateChecker::Phase::Idle:
+        word = "Check for updates";
+        break;
+    }
+    m_view->setRelease(m_release.installed, word);
 }
 
 // The page's media switch decides whether the island listens to the players at

@@ -389,6 +389,17 @@ void IslandView::setPrefs(const Prefs &came)
     requestPaint();
 }
 
+void IslandView::setRelease(const std::string &version, const std::string &action)
+{
+    if (version == m_version && action == m_releaseAction)
+        return;
+    m_version = version;
+    m_releaseAction = action;
+    if (m_tab == Tab::Settings)
+        build();
+    requestPaint();
+}
+
 void IslandView::setTab(Tab tab)
 {
     if (tab == m_tab)
@@ -403,6 +414,16 @@ void IslandView::showPage(Tab picked)
     setTab(picked);
     if (onTabPicked)
         onTabPicked(picked);
+}
+
+void IslandView::openSettings()
+{
+    if (m_tab == Tab::Settings)
+        return;
+    // Kept the way the gear keeps it: the page is the island's own affairs, so leaving it
+    // goes back to whatever the card was showing rather than to the record.
+    m_return = m_tab;
+    showPage(Tab::Settings);
 }
 
 bool IslandView::holds(Pref one) const
@@ -927,8 +948,10 @@ void IslandView::buildSettings()
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
 
-    const double top = buildHeader(Glyph::Close, "Notch settings", lit.withAlpha(0.75 * came), {},
-                                   {}, page, s, came);
+    // The version, then what can be done about it: the page says what the island is
+    // before it says whether a newer one is out.
+    const double top = buildHeader(Glyph::Close, "Notch settings", lit.withAlpha(0.75 * came),
+                                   m_version, m_releaseAction, page, s, came);
 
     struct Row {
         Pref which;
@@ -1651,10 +1674,8 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
         // record, which is what the cross in its corner does too.
         if (m_tab == Tab::Settings)
             showPage(m_return);
-        else {
-            m_return = m_tab;
-            showPage(Tab::Settings);
-        }
+        else
+            openSettings();
         return;
     case Pressed::Play:
         if (onPlayPause)
@@ -1703,9 +1724,15 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
         build();
         return;
     case Pressed::Row:
-        // On the island's own page, the cross in the corner is the row the header pressed.
+        // On the island's own page, the cross in the corner is the row the header pressed,
+        // and the pill before it asks whether a newer island has been published.
         if (m_tab == Tab::Settings && index == 1) {
             showPage(m_return);
+            return;
+        }
+        if (m_tab == Tab::Settings && index == 0) {
+            if (onCheckUpdates)
+                onCheckUpdates();
             return;
         }
         break;

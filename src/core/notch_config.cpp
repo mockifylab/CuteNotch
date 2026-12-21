@@ -3,6 +3,7 @@
 #include "core/notch_config.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <string>
@@ -20,6 +21,25 @@ namespace {
 cutefish::base::LogCategory cfIsle("cutefish.isle-notch");
 
 const std::vector<std::string> kShapes {"compact", "auto", "wide"};
+
+// "owner/name" and nothing else, because the name goes into the address the
+// island asks for its release. Empty is the setting's own value for unset.
+bool holdsRepository(const std::string &repo)
+{
+    if (repo.empty() || repo.size() > NotchConfig::kMostUpdateRepoLength)
+        return false;
+    const auto slash = repo.find('/');
+    if (slash == std::string::npos || slash == 0 || slash != repo.rfind('/')
+        || slash + 1 >= repo.size())
+        return false;
+    for (const char c : repo) {
+        const unsigned char ch = static_cast<unsigned char>(c);
+        // No scheme, no host, no path, no query: what a repository is called.
+        if (!std::isalnum(ch) && c != '.' && c != '_' && c != '-' && c != '/')
+            return false;
+    }
+    return true;
+}
 
 std::string boolText(bool value)
 {
@@ -89,6 +109,9 @@ void NotchConfig::apply(const cutefish::base::Settings &file, Values &came)
     const int64_t days = file.intValue(key("shelfDays"), came.shelfDays);
     if (days >= kLeastShelfDays && days <= kMostShelfDays)
         came.shelfDays = int(days);
+    const std::string repo = file.stringValue(key("updateRepo"), came.updateRepo);
+    if (holdsRepository(repo))
+        came.updateRepo = repo;
 }
 
 void NotchConfig::reload()
@@ -121,6 +144,8 @@ void NotchConfig::reload()
     }
     if (m_values.shelfDays != before.shelfDays)
         changed.emit("shelfDays");
+    if (m_values.updateRepo != before.updateRepo)
+        changed.emit("updateRepo");
 }
 
 void NotchConfig::write(const std::string &name, const std::string &value)
@@ -233,6 +258,18 @@ std::optional<std::string> NotchConfig::setShelfDays(int value)
     m_values.shelfDays = value;
     write("shelfDays", std::to_string(value));
     changed.emit("shelfDays");
+    return std::nullopt;
+}
+
+std::optional<std::string> NotchConfig::setUpdateRepo(const std::string &value)
+{
+    // Clearing it is allowed: an island with nowhere to look says so instead of
+    // asking a name nobody meant.
+    if (!value.empty() && !holdsRepository(value))
+        return "the repository is written owner/name";
+    m_values.updateRepo = value;
+    write("updateRepo", value);
+    changed.emit("updateRepo");
     return std::nullopt;
 }
 

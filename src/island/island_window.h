@@ -13,6 +13,7 @@
 #include "core/media_watcher.h"
 #include "core/notch_config.h"
 #include "core/notch_service.h"
+#include "core/update_checker.h"
 #include "ui/window.h"
 
 namespace cutefish::isle {
@@ -53,6 +54,13 @@ public:
     // The strip's clock and day, which the closed band never shows.
     void setClock(const std::string &clock, const std::string &day);
 
+    // Asks where the island is published whether a newer one is out. False when a
+    // check is already running; the answer lands on the island's own page either way.
+    bool checkForUpdates();
+    // Opens the card at the island's own page, which is what the app entry and a
+    // second notch ask the running one for.
+    void showSettings();
+
     IslandState state() const { return m_layout.state(); }
     // What the pointer does, split out so a test can drive the states without one.
     void pointerEntered();
@@ -72,6 +80,9 @@ private:
     void watchMachine();
     // Hands the island's own settings page what the file holds, and writes what it moves.
     void followPrefs();
+    // Puts the release report in front of the person: the version the island is, and
+    // the word on the pill that says what can be done about it.
+    void tellRelease();
     bool writePref(Pref which, bool value);
     void writeShelfDays(int days);
     void setCardExtent(Tab picked);
@@ -99,6 +110,11 @@ private:
     // The music, while the page says the island may show it.
     std::unique_ptr<MediaWatcher> m_media;
     cutefish::base::Subscription m_mediaChanged;
+
+    // The island's own release news, and the last report of it, which is what the
+    // settings page's pill says.
+    std::unique_ptr<UpdateChecker> m_updates;
+    UpdateChecker::Report m_release;
 
     ui::SizeF m_box {0, 0};
     // What the machine's counters read at the last look, which is what turns /proc's

@@ -23,9 +23,13 @@ add_library(isle-core STATIC
     src/core/island_layout.cpp
     src/core/notch_config.cpp
     src/core/notch_service.cpp
-    src/core/media_watcher.cpp)
+    src/core/media_watcher.cpp
+    src/core/update_checker.cpp)
 target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(isle-core PUBLIC Cutefish::Toolkit)
+# The island says its own version on the settings page and compares it against
+# what is published, so the project's version is the one it was built with.
+target_compile_definitions(isle-core PUBLIC ISLE_NOTCH_VERSION="${PROJECT_VERSION}")
 target_compile_options(isle-core PRIVATE -Wall -Wextra)
 
 add_executable(isle-notch
@@ -53,7 +57,8 @@ add_executable(isle-core-tests
     tests/island_layout_test.cpp
     tests/notch_config_test.cpp
     tests/notch_service_test.cpp
-    tests/media_watcher_test.cpp)
+    tests/media_watcher_test.cpp
+    tests/update_checker_test.cpp)
 target_link_libraries(isle-core-tests PRIVATE isle-core Cutefish::Toolkit GTest::gtest_main)
 # The service tests talk to a bus of their own, so they run inside one.
 find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session REQUIRED)

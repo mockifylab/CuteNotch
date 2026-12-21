@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/logging.h"
+#include "core/update_checker.h"
 
 namespace cutefish::isle {
 
@@ -131,6 +132,22 @@ void NotchService::addMembers()
     addSwitch("indicator", [this] { return m_config.indicator(); }, &NotchConfig::setIndicator);
     addSwitch("shelf", [this] { return m_config.shelf(); }, &NotchConfig::setShelf);
     addInteger("shelfDays", [this] { return m_config.shelfDays(); }, &NotchConfig::setShelfDays);
+    addText("updateRepo", [this] { return m_config.updateRepo(); }, &NotchConfig::setUpdateRepo);
+
+    // What this island is, so a client can compare it against a release without
+    // running the notch's own binary.
+    m_object->addProperty("version", [] { return std::string(kVersion); });
+
+    // Two things a caller can ask the running island to do. Each answers with whether
+    // it happened, because a notch started with --no-window has no card to open, and
+    // one already checking has no second check to start.
+    m_object->addMethod("openSettings", [this] {
+        if (!onOpenSettings)
+            return false;
+        onOpenSettings();
+        return true;
+    });
+    m_object->addMethod("checkUpdates", [this] { return onCheckUpdates ? onCheckUpdates() : false; });
 
     // The menu bar owns this one, so it is read from here and never written.
     m_object->addProperty("height", [this] { return int32_t(m_height); });
