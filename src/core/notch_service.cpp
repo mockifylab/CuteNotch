@@ -45,7 +45,9 @@ bool NotchService::serve()
     // A second notch, which is what happens when the autostart entry runs and
     // the user starts one too: it leaves the running one alone.
     if (!m_bus->requestName(kService)) {
-        CF_WARNING(cfService) << "another notch already holds " << kService;
+        // Said plainly rather than as a fault: a second notch finding the name taken is
+        // what the autostart entry and a launcher click both rely on.
+        CF_INFO(cfService) << "another notch already holds " << kService;
         return false;
     }
     m_object = std::make_unique<cutefish::base::dbus::Object>(m_bus, kPath, kService);
