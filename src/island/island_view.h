@@ -22,33 +22,56 @@ class Painter;
 
 namespace cutefish::isle {
 
-// What the card's strip switches between. The order is the design's, left to
-// right along the card's top edge.
+// What the card's strip switches between, in the order the design puts them left to
+// right along the card's top edge. Settings is last and has no tile of its own: the
+// gear at the strip's right hand end is what opens it, because it is the island's own
+// affairs rather than another thing to look at.
 enum class Tab {
     Music,
-    Notifications,
     Focus,
     Reminders,
     Shelf,
     Calendar,
+    Controls,
     System,
+    Settings,
 };
 
-// What the machine itself says, read by the window and handed over: the card's
-// System page has no business opening files of its own.
+// The switch the island's own settings page offers, named for the key it writes. Every
+// one of them changes what the card does: a page of switches that answered to nothing
+// would be the island lying about itself. The island's own visibility is not among them,
+// because an island that can hide itself cannot be shown again from inside itself.
+enum class Pref {
+    Media,
+    Timers,
+    Shelf,
+    Peek,
+};
+
+// What the machine itself says, read by the window and handed over: the card's System
+// page has no business opening files of its own.
 struct Telemetry {
     // 0..1 of one core's worth of load, and the share of memory in use.
     double cpu = 0.0;
     double memory = 0.0;
+    // The same reading as it stands in the machine: the bytes held and the bytes there
+    // are, so the page can say what a percent is a percent of.
+    double memoryUsed = 0.0;
+    double memoryTotal = 0.0;
     // -1 when there is no battery to read.
     int battery = -1;
     bool charging = false;
-    // What the network is called, if anything is connected.
+    // What the network is called, if anything is connected, and the bytes a second
+    // crossing it in each direction. Both speeds are 0 while nothing is running.
     std::string network;
-    // The screen's light and the machine's sound, each 0..1, and each -1 when the
-    // desktop has nothing to read them from. The card's sliders sit at these and
-    // move them back through the same doors.
+    double netDown = 0.0;
+    double netUp = 0.0;
+    // The screen's light, the keys' light and the machine's sound, each 0..1, and
+    // each -1 when the desktop has nothing to read them from. The card's rails sit at
+    // these and move them back through the same doors. The keyboard's own light has no
+    // way to be set on every machine, so it says so rather than drawing a dead rail.
     double brightness = -1.0;
+    double keyboard = -1.0;
     double volume = -1.0;
 };
 
@@ -91,6 +114,19 @@ public:
     void setTime(const std::string &clock);
     void setTelemetry(const Telemetry &came);
 
+    // What the island's own settings page reads and changes. The window owns the file,
+    // so the card only says which switch moved: what comes back through setPrefs is the
+    // same page drawn from what the file now holds.
+    struct Prefs {
+        bool media = true;
+        bool timers = true;
+        bool shelf = true;
+        bool peek = true;
+        int shelfDays = 7;
+    };
+    void setPrefs(const Prefs &came);
+    const Prefs &prefs() const { return m_prefs; }
+
     // Whether the island is showing the card rather than the band.
     bool showsCard() const;
     Tab tab() const { return m_tab; }
@@ -110,6 +146,11 @@ public:
     std::function<void(double fraction)> onSeek;
     std::function<void(double fraction)> onBrightness;
     std::function<void(double fraction)> onVolume;
+    std::function<void(double fraction)> onKeyboard;
+    // One of the island's own settings moved: the switch the page says, and where it
+    // went. The window writes it and reads the file back, which is what answers.
+    std::function<void(Pref, bool)> onPref;
+    std::function<void(int days)> onShelfDays;
     std::function<void(Tab)> onTabPicked;
 
 protected:
@@ -137,14 +178,16 @@ private:
         Start,
         Month,
         Segment,
+        Toggle,
+        Days,
     };
 
     // A rail the card's ink can be dragged along: the record's place, the screen's
-    // light, the machine's sound. One mechanism rather than three, because they are
-    // the same gesture and must feel the same.
+    // light, the keys' light, the machine's sound. One mechanism rather than four,
+    // because they are the same gesture and must feel the same.
     struct Rail {
         ui::RectF box;
-        int which = 0; // 0 seek, 1 brightness, 2 volume
+        int which = 0; // 0 seek, 1 brightness, 2 volume, 3 keyboard light
     };
 
     struct Panel {
@@ -187,12 +230,13 @@ private:
     void build();
     void buildStrip();
     void buildMusic();
-    void buildNotifications();
     void buildFocus();
     void buildReminders();
     void buildShelf();
     void buildCalendar();
+    void buildControls();
     void buildSystem();
+    void buildSettings();
     // The parts more than one page is made of. Each returns where the page's own
     // content can start below it.
     double buildHeader(std::optional<Glyph> trailing, const std::string &name,
@@ -201,17 +245,29 @@ private:
                        double s, double came);
     void buildStepper(const std::string &name, int value, const ui::RectF &box, double s,
                       double came, int which);
-    void buildMeter(const std::string &name, double value, const ui::RectF &box, double s,
-                    double came);
+    // One line of the System page: its name, what it reads, and how full it is. The
+    // reading is passed as words rather than as a number because a line of memory says
+    // gigabytes and a line of battery says percent.
+    void buildMeter(const std::string &name, double value, const std::string &reading,
+                    const ui::RectF &box, double s, double came);
     // Where the pointer is along the rail being held, and the ink for that share.
     double railAt(double x) const;
     void showRail(double at);
-    // One slider: its mark, its track, the part of it filled, and the knob. The
-    // rail is what the pointer drags, and it is registered so the release knows.
-    void buildRail(const ui::RectF &box, Glyph sign, double value, int which, double s,
-                   double came);
+    // One slider: its word, its mark, its track, the part of it filled, the knob, and
+    // the number it stands at. The rail is what the pointer drags, and it is registered
+    // so the release knows which of the machine's dials to turn.
+    void buildRail(const std::string &name, const ui::RectF &box, Glyph sign, double value,
+                   int which, double s, double came);
+    // One switch: the pill that says which way it is, at the right hand end of the cell,
+    // with the whole cell answering to the pointer. The page writes its own word.
+    void buildSwitch(Pref which, bool on, const ui::RectF &box, double s, double came);
     void buildRows(const std::vector<std::string> &rows, const std::string &placeholder,
                    const ui::RectF &page, double s, double came, bool checks);
+    // A page the card moves to, whether by one of the strip's tiles or by the gear. The
+    // window is told either way, because each page asks for a width of its own.
+    void showPage(Tab picked);
+    // Which way one of the island's own switches stands, as the file last said.
+    bool holds(Pref one) const;
 
     // The lists, filled through these so a page cannot leave a box behind.
     ui::Label *put(std::string text, const ui::RectF &box, double size, int weight, ui::Color ink,
@@ -244,6 +300,7 @@ private:
     IslandShape m_shape;
     NowPlaying m_media;
     Telemetry m_telemetry;
+    Prefs m_prefs;
     ui::Image m_cover;
     std::vector<double> m_wave;
     std::optional<std::string> m_coverLoadedFor;
@@ -257,6 +314,10 @@ private:
     std::vector<Press> m_presses;
     std::vector<Rail> m_rails;
     std::vector<ui::RectF> m_tabs;
+    // Which page each tile above stands for, in the order they were drawn. A switch on the
+    // island's own page can take a tile out of the strip, so the two are not the design's
+    // list and a press has to be read against what is actually there.
+    std::vector<Tab> m_shown;
     // Text, from the pool, laid out anew each pass.
     std::vector<ui::Label *> m_pool;
     size_t m_taken = 0;
@@ -269,6 +330,9 @@ private:
     double m_since = 0.0;
     double m_beats = 0.0;
     Tab m_tab = Tab::Music;
+    // Where the card was before the gear opened its own page, which is where the cross
+    // in that page's corner takes it back to.
+    Tab m_return = Tab::Music;
 
     // The Focus page's timer.
     int m_minutes = 25;

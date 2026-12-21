@@ -54,12 +54,13 @@ namespace state {
 // measure in every page, and a page narrower than that row would have to cut it off.
 inline constexpr double kCardWidthShares[] = {
     1.00, // Music: the record and its words, laid along the card
-    1.04, // Notifications: a sender, a sentence and a time on one line
     0.97, // Focus: the ring, which needs no width to hold it
     1.00, // Reminders: the design's own box
     1.06, // Shelf: the row of cards, which runs further than it stands
     1.00, // Calendar: seven columns of days
+    1.02, // Controls: three rails, each with its word and its number
     1.06, // System: a gauge and its meters, which read better spread out
+    1.04, // Settings: a row per switch, which needs room for the name and its pill
 };
 
 // The narrowest a page may be, as a share of the page's expanded width: what the
@@ -218,6 +219,31 @@ inline constexpr double kRowTimeSize = 16;
 
 // System: the gauge, and the meters beside it.
 inline constexpr double kGauge = 118;
+// The two numbers the network line carries, and the marks they ride.
+inline constexpr double kSpeedSize = 15.5;
+inline constexpr double kSpeedSign = 12;
+
+// Controls: the three rails the machine is set from, one to a line. The track is
+// thinner than the record's own scrubber on purpose: three of them stacked make a
+// mixer, and a heavy rail turns a panel of levels into a panel of bars. The knob is
+// what the finger holds, so it stays generous while the line it sits on does not.
+inline constexpr double kLevelRow = 42;
+inline constexpr double kLevelTrack = 4;
+inline constexpr double kLevelKnob = 12.5;
+inline constexpr double kLevelSign = 22;
+inline constexpr double kLevelNameWidth = 132;
+inline constexpr double kLevelValueWidth = 52;
+inline constexpr double kLevelNameSize = 17.5;
+inline constexpr double kLevelValueSize = 16.5;
+
+// Settings: the island's own switches, set two columns of two, with the pill at each
+// cell's right hand end. The rows are struck from the card's height rather than from
+// these measures, so the page keeps its balance at any card.
+inline constexpr double kSwitchRow = 42;
+inline constexpr double kSwitchGap = 10;
+inline constexpr double kSwitchWidth = 45;
+inline constexpr double kSwitchHeight = 26;
+inline constexpr double kSwitchNameSize = 17.5;
 
 } // namespace card
 
@@ -287,9 +313,10 @@ inline constexpr double kInnerBorderAlpha = 0.08;
 // floor, and the two concave shoulders where the housing curves out to meet the
 // screen. The line along the top is left out because that line is the display's own
 // edge rather than one the housing has, and nothing spills inward from the hairline.
-// One pixel, the same as the housing's own edge: the card is lit by a line, not by a
-// bloom, and anything heavier reads as a glow on the desktop rather than as an edge.
-inline constexpr double kEdgeLineWidth = 1.0;
+// Three quarters of a pixel — thinner than the housing's own edge, because the card
+// is lit by a line and not by a bloom: anything heavier reads as a glow on the
+// desktop rather than as an edge.
+inline constexpr double kEdgeLineWidth = 0.75;
 inline constexpr double kEdgeLineAlpha = 0.42;
 
 } // namespace material

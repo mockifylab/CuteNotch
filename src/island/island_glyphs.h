@@ -26,7 +26,6 @@ enum class Glyph {
     Calendar,
     Gauge,
     Meter,
-    Spark,
     Gear,
     Search,
     Trash,
@@ -51,6 +50,10 @@ enum class Glyph {
     Speaker,
     Clipboard,
     Close,
+    Keyboard,
+    Sliders,
+    ArrowDown,
+    ArrowUp,
 };
 
 // Draws the mark inside box, which it fills along its shorter axis so a wide box

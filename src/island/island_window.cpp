@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <fstream>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,45 +43,64 @@ double firstNumber(const std::string &line, size_t skip)
     return std::stod(line.substr(at));
 }
 
-// The share of one core's worth of load the machine is under, and the share of its
-// memory held. Nothing there gives -1, which the page reads as no reading.
-double cpuShare()
+// The machine's load, memory and traffic are all counters since boot, so none of them
+// means anything on one read. The window keeps what it saw last, and what it can say is
+// the difference between this look and that one — which is why a first read says nothing
+// rather than guessing, and why a restarted watch starts from a clean pair.
+
+// The aggregate cpu line's idle ticks and its total, both since boot. /proc/stat already
+// sums every core into that first line, so the load needs no core count to be a share:
+// it is the busy part of one, which is what the card's dial says.
+bool readCpuTicks(double &held, double &total)
 {
-    std::fstream load("/proc/loadavg");
-    if (!load.is_open())
-        return -1;
+    std::fstream stat("/proc/stat");
     std::string line;
-    std::getline(load, line);
-    const double one = firstNumber(line, 0);
-    if (one < 0)
-        return -1;
-    std::fstream cpus("/proc/cpuinfo");
-    int cores = 0;
-    std::string each;
-    while (std::getline(cpus, each))
-        if (each.rfind("processor", 0) == 0)
-            ++cores;
-    if (cores <= 0)
-        cores = 1;
-    return std::clamp(one / cores, 0.0, 1.0);
+    if (!stat.is_open() || !std::getline(stat, line) || line.rfind("cpu ", 0) != 0)
+        return false;
+    std::istringstream words(line);
+    std::string tag;
+    words >> tag;
+    double values[10] = {};
+    int count = 0;
+    while (count < 10 && (words >> values[count]))
+        ++count;
+    if (count < 4)
+        return false;
+    double idle = values[3];
+    if (count > 4)
+        idle += values[4]; // waiting on the disk is not the machine working either
+    double sum = 0;
+    for (int i = 0; i < count; ++i)
+        sum += values[i];
+    if (sum <= 0)
+        return false;
+    held = idle;
+    total = sum;
+    return true;
 }
 
-double memoryShare()
+// What the machine holds and what it has, in bytes. The card puts both on the line as
+// well as the share, because a percent of memory without the size is a riddle.
+bool readMemory(double &used, double &total)
 {
     std::fstream mem("/proc/meminfo");
     if (!mem.is_open())
-        return -1;
-    double total = 0, free_ = 0;
+        return false;
+    double held = 0, free_ = 0;
     std::string line;
     while (std::getline(mem, line)) {
         if (line.rfind("MemTotal:", 0) == 0)
-            total = firstNumber(line, 9);
+            held = firstNumber(line, 9);
         else if (line.rfind("MemAvailable:", 0) == 0)
             free_ = firstNumber(line, 13);
     }
-    if (total <= 0 || free_ < 0)
-        return -1;
-    return std::clamp((total - free_) / total, 0.0, 1.0);
+    // MemAvailable is what a new program could take without swapping, which is the
+    // honest meaning of "free" here; buffers and cache are not held by anything.
+    if (held <= 0 || free_ < 0 || free_ > held)
+        return false;
+    total = held * 1024.0;
+    used = (held - free_) * 1024.0;
+    return true;
 }
 
 // The first battery the machine has, and whether it is on its charger.
@@ -114,19 +134,87 @@ void readBattery(int &percent, bool &charging)
     }
 }
 
-std::string readNetwork()
+// One interface and the bytes the kernel counted through it, which is what turns into
+// the two numbers the card's network line carries.
+struct Link
 {
-    // The first interface carrying a cable or holding a connection, which is what
-    // the card has to say about it.
-    for (const char *name : {"wlan0", "wlp2s0", "eth0", "enp0s31f6"}) {
-        std::fstream state(std::string("/sys/class/net/") + name + "/operstate");
-        if (!state.is_open())
-            continue;
-        std::string now;
-        std::getline(state, now);
-        if (now == "up")
-            return name;
+    std::string name;
+    double in = 0;
+    double out = 0;
+};
+
+// The interface carrying the default route: the machine's own answer to what it is
+// talking through, rather than a list of names this file has to guess at. The route
+// table's first column is the name and its second is the destination, so the row whose
+// destination is all zeroes is the one everything else goes through.
+std::string readGateway()
+{
+    std::fstream route("/proc/net/route");
+    std::string line;
+    if (!route.is_open() || !std::getline(route, line))
+        return {};
+    while (std::getline(route, line)) {
+        std::istringstream words(line);
+        std::string iface, dest;
+        words >> iface >> dest;
+        if (!iface.empty() && dest == "00000000")
+            return iface;
     }
+    return {};
+}
+
+// Every interface the kernel counts, in the order the file gives them. The table's own
+// columns are eight of receive then eight of transmit, so the byte counts are the first
+// of each group. Loopback is left out: it carries traffic the machine only shows itself.
+std::vector<Link> readLinks()
+{
+    std::vector<Link> rows;
+    std::fstream dev("/proc/net/dev");
+    if (!dev.is_open())
+        return rows;
+    std::string each;
+    while (std::getline(dev, each)) {
+        const size_t colon = each.find(':');
+        if (colon == std::string::npos)
+            continue;
+        std::istringstream names(each.substr(0, colon));
+        std::string word, name;
+        while (names >> word)
+            name = word;
+        if (name.empty() || name == "lo")
+            continue;
+        std::istringstream words(each.substr(colon + 1));
+        double values[16] = {};
+        int count = 0;
+        while (count < 16 && (words >> values[count]))
+            ++count;
+        if (count < 9)
+            continue;
+        rows.push_back({name, values[0], values[8]});
+    }
+    return rows;
+}
+
+bool linkIsUp(const std::string &name)
+{
+    std::fstream state(std::string("/sys/class/net/") + name + "/operstate");
+    std::string now;
+    return state.is_open() && (std::getline(state, now), now == "up");
+}
+
+// What the card says the network is called, and the bytes it has carried both ways.
+// The route names the interface; where there is no route the first one carrying a
+// connection stands, which is what a machine with only a link-local cable has.
+std::optional<Link> readLink()
+{
+    const std::vector<Link> rows = readLinks();
+    const std::string gateway = readGateway();
+    for (const Link &row : rows)
+        if (!gateway.empty() && row.name == gateway)
+            return row;
+    for (const Link &row : rows)
+        if (linkIsUp(row.name))
+            return row;
     return {};
 }
 
@@ -187,6 +275,84 @@ void writeVolume(double fraction)
     std::snprintf(command, sizeof command, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %.3f 2>/dev/null",
                   std::clamp(fraction, 0.0, 1.0));
     std::system(command);
+}
+
+// The keys' own light, which the firmware exports as an LED device. The driver decides
+// what the thing is called, so the usual names are tried; there is no listing a plain
+// file open can give, and a card that scanned /sys would need a shell to do it.
+const char *const kLedNames[] = {
+        "asus::kbd_backlight",
+        "tpacpi::kbd_backlight",
+        "xps::kbd_backlight",
+        "ideapad::kbd_backlight",
+        "dell::kbd_backlight",
+        "kcbacklight",
+};
+
+std::string keyboardLed()
+{
+    for (const char *name : kLedNames) {
+        std::fstream max(std::string("/sys/class/leds/") + name + "/max_brightness");
+        double top = 0;
+        if (!max.is_open() || !(max >> top) || top <= 0)
+            continue;
+        // Readable is not settable, and a rail that cannot move is worse than no rail:
+        // the sysfs node is the driver's, and writing it takes the rule the desktop
+        // packager installs. So the probe decides whether the card offers the dial.
+        std::fstream probe(std::string("/sys/class/leds/") + name + "/brightness",
+                           std::ios::in | std::ios::out);
+        if (!probe.is_open())
+            continue;
+        return name;
+    }
+    return {};
+}
+
+// The keys' light as a fraction of its brightest, or -1 where there is no light the card
+// is allowed to touch.
+double readKeyboard()
+{
+    const std::string led = keyboardLed();
+    if (led.empty())
+        return -1;
+    const std::string base = std::string("/sys/class/leds/") + led;
+    std::fstream max(base + "/max_brightness");
+    std::fstream now(base + "/brightness");
+    double top = 0, value = 0;
+    if (!max.is_open() || !(max >> top) || top <= 0 || !now.is_open() || !(now >> value))
+        return -1;
+    return std::clamp(value / top, 0.0, 1.0);
+}
+
+void writeKeyboard(double fraction)
+{
+    const std::string led = keyboardLed();
+    if (led.empty())
+        return;
+    std::fstream max(std::string("/sys/class/leds/") + led + "/max_brightness");
+    double top = 0;
+    if (!max.is_open() || !(max >> top) || top <= 0)
+        return;
+    std::ofstream now(std::string("/sys/class/leds/") + led + "/brightness",
+                      std::ios::in | std::ios::out);
+    if (!now.is_open())
+        return;
+    // The firmware holds whole steps, so the fraction lands on the nearest one rather
+    // than on a number the LED has no way to show.
+    now << std::lround(std::clamp(fraction, 0.0, 1.0) * top);
+}
+
+// The island's own page, as the file holds it. Every switch on it is one the card acts
+// on, so the page reads as what the island does rather than as a list of wishes.
+IslandView::Prefs prefsOf(const NotchConfig::Values &values)
+{
+    IslandView::Prefs came;
+    came.media = values.media;
+    came.timers = values.timers;
+    came.shelf = values.shelf;
+    came.peek = values.peek;
+    came.shelfDays = values.shelfDays;
+    return came;
 }
 
 } // namespace
@@ -264,8 +430,8 @@ bool IslandWindow::open(const std::string &screenName)
             return;
         m_media->seekBy(std::int64_t(fraction * double(now.lengthUs)) - now.positionUs);
     };
-    // The two rails the machine answers to. Each writes, then reads the number back,
-    // so the knob rests where the display or the sink actually landed rather than
+    // The three rails the machine answers to. Each writes, then reads the number back,
+    // so the knob rests where the display, the LED or the sink actually landed rather than
     // where the drag happened to let go.
     m_view->onBrightness = [this](double fraction) {
         writeBrightness(fraction);
@@ -275,6 +441,14 @@ bool IslandWindow::open(const std::string &screenName)
         writeVolume(fraction);
         watchMachine();
     };
+    m_view->onKeyboard = [this](double fraction) {
+        writeKeyboard(fraction);
+        watchMachine();
+    };
+    // The island's own page: a switch goes to the file and the answer comes back as the
+    // same page drawn from what the file now holds.
+    m_view->onPref = [this](Pref which, bool value) { writePref(which, value); };
+    m_view->onShelfDays = [this](int days) { writeShelfDays(days); };
     // A tab the card picked is a page becoming another, and each page asks for its
     // own room, so the card morphs into the new size through the same two springs
     // that open it. The room is asked for first, as everywhere else, so one
@@ -290,6 +464,7 @@ bool IslandWindow::open(const std::string &screenName)
     };
 
     setCardExtent(m_view->tab());
+    followPrefs();
     m_layout.setState(m_hidden ? IslandState::Rest : IslandState::Compact);
     m_layout.snap();
     reserveRoom(m_layout.box());
@@ -365,17 +540,56 @@ void IslandWindow::setClock(const std::string &clock, const std::string &day)
 
 // The card's System page reads what the machine says rather than what the design
 // shows, so an idle machine draws an idle gauge.
+// What the machine says, taken once a second and handed to the card. Every number here
+// is a difference between this read and the last, so the first pass says nothing rather
+// than inventing a rate out of counters that started at boot.
 void IslandWindow::watchMachine()
 {
     if (!m_view)
         return;
     Telemetry came;
-    came.cpu = std::max(0.0, cpuShare());
-    came.memory = std::max(0.0, memoryShare());
+
+    double held = 0, total = 0;
+    if (readCpuTicks(held, total)) {
+        if (m_hasSample && total > m_loadTotal)
+            came.cpu = std::clamp((total - m_loadTotal - (held - m_loadHeld)) / (total - m_loadTotal),
+                                  0.0, 1.0);
+        m_loadHeld = held;
+        m_loadTotal = total;
+    }
+
+    double used = 0, size = 0;
+    if (readMemory(used, size)) {
+        came.memory = std::clamp(used / size, 0.0, 1.0);
+        came.memoryUsed = used;
+        came.memoryTotal = size;
+    }
+
     readBattery(came.battery, came.charging);
-    came.network = readNetwork();
+
+    if (const std::optional<Link> link = readLink()) {
+        came.network = link->name;
+        const auto now = std::chrono::steady_clock::now();
+        const double secs = std::chrono::duration<double>(now - m_lastSeen).count();
+        if (m_hasSample && link->name == m_watched && secs > 0.2) {
+            came.netDown = std::max(0.0, (link->in - m_bytesIn) / secs);
+            came.netUp = std::max(0.0, (link->out - m_bytesOut) / secs);
+        }
+        m_watched = link->name;
+        m_bytesIn = link->in;
+        m_bytesOut = link->out;
+        m_lastSeen = now;
+    } else {
+        // Nothing is carrying a connection, so the counters are about to start again on
+        // a different interface and a difference across the change would be nonsense.
+        m_watched.clear();
+        m_bytesIn = m_bytesOut = 0;
+    }
+
     came.brightness = readBrightness();
+    came.keyboard = readKeyboard();
     came.volume = readVolume();
+    m_hasSample = true;
     m_view->setTelemetry(came);
 }
 
@@ -431,6 +645,49 @@ void IslandWindow::applySettings()
         m_window->setInputTransparent(m_hidden);
     }
     followMedia();
+    // A hand edit of the file, or a change made over the bus, moves the card's own
+    // switches too: the page says what the island does, so it reads from the same place.
+    followPrefs();
+}
+
+// Hands the card what the file holds. The view compares it, so a reload that changed
+// nothing leaves the frame alone.
+void IslandWindow::followPrefs()
+{
+    if (!m_view)
+        return;
+    m_view->setPrefs(prefsOf(m_config.values()));
+}
+
+// Writes one of the island's own switches. The config decides whether the value is its
+// setting to hold; either way the page is redrawn from what it kept, which is what leaves
+// a refused change with its switch still where it was rather than lying about itself.
+bool IslandWindow::writePref(Pref which, bool value)
+{
+    std::optional<std::string> refused;
+    switch (which) {
+    case Pref::Media:
+        refused = m_config.setMedia(value);
+        break;
+    case Pref::Timers:
+        refused = m_config.setTimers(value);
+        break;
+    case Pref::Shelf:
+        refused = m_config.setShelf(value);
+        break;
+    case Pref::Peek:
+        refused = m_config.setPeek(value);
+        break;
+    }
+    followPrefs();
+    return !refused;
+}
+
+void IslandWindow::writeShelfDays(int days)
+{
+    if (m_config.setShelfDays(days))
+        return;
+    followPrefs();
 }
 
 // The page's media switch decides whether the island listens to the players at

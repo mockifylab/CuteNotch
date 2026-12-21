@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +18,7 @@
 namespace cutefish::isle {
 
 enum class Tab;
+enum class Pref;
 
 class IslandView;
 
@@ -65,9 +67,13 @@ private:
     bool aimAt(const std::string &screenName);
     // Listens to the players, or stops: the page's media switch decides both.
     void followMedia();
-    // Reads what the machine says, for the card's System page: the load, the
-    // memory, the battery and the network, out of /proc and /sys.
+    // Reads what the machine says, for the card's System and Controls pages: the load,
+    // the memory, the battery, the traffic and the levels, out of /proc and /sys.
     void watchMachine();
+    // Hands the island's own settings page what the file holds, and writes what it moves.
+    void followPrefs();
+    bool writePref(Pref which, bool value);
+    void writeShelfDays(int days);
     void setCardExtent(Tab picked);
     void setState(IslandState state);
     // One frame of spring motion; ends the timer once the shape has landed.
@@ -95,6 +101,16 @@ private:
     cutefish::base::Subscription m_mediaChanged;
 
     ui::SizeF m_box {0, 0};
+    // What the machine's counters read at the last look, which is what turns /proc's
+    // totals into the load and the traffic the card says. Both are kept here rather than
+    // in the reader so a restart of the watch starts from a clean pair.
+    double m_loadHeld = 0;
+    double m_loadTotal = 0;
+    std::string m_watched;
+    double m_bytesIn = 0;
+    double m_bytesOut = 0;
+    std::chrono::steady_clock::time_point m_lastSeen {};
+    bool m_hasSample = false;
     // Where the compositor last said the island was, which is what a place is asked
     // for or left alone against.
     std::optional<ui::PointF> m_seen;

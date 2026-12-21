@@ -211,10 +211,15 @@ int main(int argc, char **argv)
     isle::Telemetry machine;
     machine.cpu = 0.28;
     machine.memory = 0.61;
+    machine.memoryUsed = 9.8e9;
+    machine.memoryTotal = 16.0e9;
     machine.battery = 74;
     machine.charging = false;
     machine.network = "wlan0";
+    machine.netDown = 2.4 * 1024 * 1024;
+    machine.netUp = 128 * 1024;
     machine.brightness = 0.6;
+    machine.keyboard = 0.67;
     machine.volume = 0.45;
     view.setTelemetry(machine);
 
@@ -256,12 +261,13 @@ int main(int argc, char **argv)
     // room stays the one the card opened with.
     const std::pair<const char *, isle::Tab> pages[] = {
         {"tab-music", isle::Tab::Music},
-        {"tab-notifications", isle::Tab::Notifications},
         {"tab-focus", isle::Tab::Focus},
         {"tab-reminders", isle::Tab::Reminders},
         {"tab-shelf", isle::Tab::Shelf},
         {"tab-calendar", isle::Tab::Calendar},
+        {"tab-controls", isle::Tab::Controls},
         {"tab-system", isle::Tab::System},
+        {"tab-settings", isle::Tab::Settings},
     };
     for (const auto &[name, tab] : pages) {
         layout.setCardExtent(isle::state::cardWidthShare(size_t(tab)));

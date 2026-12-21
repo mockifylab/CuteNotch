@@ -191,30 +191,20 @@ void drawGlyph(ui::Painter &painter, Glyph glyph, const ui::RectF &requested, ui
             pen.bar(painter, 4.0 + i * 4.2, 20.0 - heights[i], 2.6, heights[i], 1.3);
         break;
     }
-    case Glyph::Spark: {
-        // A four point star with the sides pinched in, which is what a sparkle is.
-        pen.fill(of([&](ui::Path &p) {
-            p.moveTo(12.0, 2.6);
-            p.cubicTo(12.9, 8.6, 15.4, 11.1, 21.4, 12.0);
-            p.cubicTo(15.4, 12.9, 12.9, 15.4, 12.0, 21.4);
-            p.cubicTo(11.1, 15.4, 8.6, 12.9, 2.6, 12.0);
-            p.cubicTo(8.6, 11.1, 11.1, 8.6, 12.0, 2.6);
-            p.close();
-        }), painter);
-        break;
-    }
     case Glyph::Gear: {
-        // A hub with the teeth rooted inside its line: teeth that start outside
-        // the ring read as a sun at this size rather than as a cog.
+        // A cog rather than a sun: the teeth are wide capsules rooted inside the ring's
+        // line, so they merge with it, and the ring is heavier than the rest of the card's
+        // strokes. Thin rays with a gap before them read as a star at this size, which is
+        // what the first cut of this mark did.
         ui::Path hub;
-        hub.addEllipse({5.8, 5.8, 12.4, 12.4});
-        pen.stroke(hub, painter, 0.95);
+        hub.addEllipse({5.9, 5.9, 12.2, 12.2});
+        pen.stroke(hub, painter, 1.5);
         for (int i = 0; i < 8; ++i) {
             const double a = (i * 45.0 + 22.5) * 3.14159265358979 / 180.0;
             pen.stroke(of([&](ui::Path &p) {
-                p.moveTo(12.0 + std::cos(a) * 5.4, 12.0 + std::sin(a) * 5.4);
-                p.lineTo(12.0 + std::cos(a) * 9.4, 12.0 + std::sin(a) * 9.4);
-            }), painter, 1.55);
+                p.moveTo(12.0 + std::cos(a) * 5.0, 12.0 + std::sin(a) * 5.0);
+                p.lineTo(12.0 + std::cos(a) * 8.5, 12.0 + std::sin(a) * 8.5);
+            }), painter, 2.1);
         }
         break;
     }
@@ -434,6 +424,43 @@ void drawGlyph(ui::Painter &painter, Glyph glyph, const ui::RectF &requested, ui
             p.moveTo(17.6, 6.4);
             p.lineTo(6.4, 17.6);
         }), painter, 0.95);
+        break;
+    }
+    case Glyph::Keyboard: {
+        // A slab with a row of keys over the space bar, which is the keyboard's own
+        // light rather than a piano: the mark the controls page carries for it.
+        ui::Path slab;
+        slab.addRoundedRect({2.6, 7.6, 18.8, 9.4}, 2.8, 2.8);
+        pen.stroke(slab, painter, 0.85);
+        for (int i = 0; i < 4; ++i)
+            pen.dot(painter, 6.9 + i * 3.4, 11.0, 0.95);
+        pen.bar(painter, 8.0, 13.5, 8.0, 1.7, 0.85);
+        break;
+    }
+    case Glyph::Sliders: {
+        // Two rails with their handles at different points along them, which is what
+        // a page of levels is.
+        pen.bar(painter, 3.4, 7.8, 17.2, 1.7, 0.85);
+        pen.bar(painter, 3.4, 14.6, 17.2, 1.7, 0.85);
+        pen.dot(painter, 9.0, 8.6, 2.4);
+        pen.dot(painter, 15.8, 15.4, 2.4);
+        break;
+    }
+    case Glyph::ArrowDown:
+    case Glyph::ArrowUp: {
+        // Drawn rather than typed: the card is at the mercy of whatever face the desktop
+        // was set to, and an arrow is not one of the glyphs it promises.
+        const bool down = glyph == Glyph::ArrowDown;
+        const double tip = down ? 18.2 : 5.8;
+        const double foot = down ? 5.6 : 18.4;
+        const double barb = down ? 12.8 : 11.2;
+        pen.stroke(of([&](ui::Path &p) {
+            p.moveTo(12.0, foot);
+            p.lineTo(12.0, tip);
+            p.moveTo(7.4, barb);
+            p.lineTo(12.0, tip);
+            p.lineTo(16.6, barb);
+        }), painter, 0.9);
         break;
     }
     }
