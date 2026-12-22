@@ -1,6 +1,8 @@
-# Isle Notch
+# CuteNotch
 
-A dynamic island for the Cutefish desktop, after the Isle Notch design.
+A dynamic island for the Cutefish desktop, after the Isle Notch design. The island
+is `isle-notch`, its settings are `isle-notch-settings`, and the name the desktop
+shows for both is CuteNotch.
 
 It is its own program, not a part of the compositor. It draws a band along the
 top edge of the screen, the height of the menu bar, and opens into a card on a
@@ -53,9 +55,10 @@ What ships, and why each piece is there:
 
 ```
 usr/bin/isle-notch                                   the island
+usr/bin/isle-notch-settings                          its settings application
 etc/xdg/autostart/isle-notch.desktop                 starts with the session
 usr/lib/systemd/user/cutefish-isle-notch.service     the same, for whoever prefers it (shipped disabled)
-usr/share/applications/isle-notch.desktop            the launcher entry, which opens the settings
+usr/share/applications/isle-notch.desktop            the launcher entry, named CuteNotch
 usr/share/icons/hicolor/scalable/apps/isle-notch.svg its icon
 usr/share/cutefish/isle-notch/defaults.conf          the packaged defaults a vendor may retune
 usr/share/cutefish/compositor/window-placement-clients.d/isle-notch
@@ -66,21 +69,25 @@ usr/share/cutefish/compositor/window-placement-clients.d/isle-notch
 
 ```
 isle-notch                 draw the island and serve the settings
-isle-notch --settings      open the settings page; asks the island already up to show it
+isle-notch --settings      open the settings application and leave
 isle-notch --no-window     serve the settings with no island at all
 isle-notch --output NAME   hang the island from one named output
 isle-notch --version       say which island this is and leave
+
+isle-notch-settings        the settings window, with or without an island running
 ```
 
 One notch at a time. A second one finds `org.cutefish.Notch1` taken and leaves
-quietly, and `--settings` hands its request to the one that is up rather than
-drawing a competing island.
+quietly. The settings application is not the island: it speaks to the notch over
+the bus when one is up and to the island's file when none is, so it opens either
+way.
 
 ## Settings
 
-`~/.config/cutefish/isle-notch.conf`, `[Island]` section. The card's own gear
-writes it, and so does anything over the bus; the notch follows the file while it
-runs, so a change shows without a restart. Packaged defaults in
+`~/.config/cutefish/isle-notch.conf`, `[Island]` section. The settings application
+writes it — the card's own gear opens that application rather than drawing
+switches inside the band — and so does anything over the bus; the notch follows the file
+while it runs, so a change shows without a restart. Packaged defaults in
 `/usr/share/cutefish/isle-notch/defaults.conf` are read first and the user's
 file over them. The packaged file opens at `expandedWidth=820`, so an installed
 island is wider than the built-in 720 until you change it yourself.
@@ -120,29 +127,29 @@ page roll its control back. When a value moves, `<name>Changed` carries the new
 one.
 
 Read-only: `version` (this build) and `height` (the menu bar's).
-Actions: `openSettings` and `checkUpdates`, both answering whether there was
-something to do.
+Actions: `openSettings`, which starts the settings application, and
+`checkUpdates`, both answering whether there was something to do.
 
 ## Updates
 
-The card's settings page shows this build's version and one pill that says what
-can be done about it. That is the whole feature: **the island finds an update, it
+The settings application says this build's version on its About page and what it
+found under its own button. That is the whole feature: **the island finds an update, it
 never installs one.** It does not replace a running binary, restart itself, or
 run anything it downloaded — the way to take an update is to build or fetch the
 release yourself.
 
 It asks `https://api.github.com/repos/<owner>/<name>/releases/latest` through the
 system's `curl`, as a subprocess, so nothing is linked in for it. That is the
-only network the island uses, and it happens when you press the pill. Nothing is
+only network either program uses, and it happens when you press the button. Nothing is
 asked until you name a repository:
 
 ```sh
-isle-notch --settings      # then set the repository on the page, or:
+isle-notch-settings        # then name the repository on its Updates page, or:
 gdbus call --session --dest org.cutefish.Notch1 --object-path /org/cutefish/Notch1 \
        --method org.cutefish.Notch1.setUpdateRepo yourname/isle-notch
 ```
 
-Until then the pill says where to set it rather than guessing at a repository you
+Until then the page says so rather than guessing at a repository you
 did not mean. Versions are compared a number at a time, so `0.10.0` is newer than
 `0.9.0`, a leading `v` means nothing, and a release is newer than the look-ahead
 that came before it.

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Isle Notch
+Name=CuteNotch
 GenericName=Dynamic island
 Comment=Set the island along the top edge and check for its updates
-Exec=/usr/bin/isle-notch --settings
+Exec=/usr/bin/isle-notch-settings
 Icon=isle-notch
 Terminal=false
 StartupNotify=false

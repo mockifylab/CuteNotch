@@ -18,7 +18,7 @@ if [[ ! -d "$staged" ]]; then
 fi
 
 cmake -S "$repo" -B "$build" -G Ninja > /dev/null
-ninja -C "$build" isle-notch
+ninja -C "$build" isle-notch isle-notch-settings
 
 version="$(sed -n 's/^ *VERSION \([0-9][0-9.]*\).*/\1/p' "$repo/CMakeLists.txt" | head -1)"
 arch="$(dpkg --print-architecture)"
@@ -27,11 +27,13 @@ if [[ -z "$version" ]]; then
     exit 1
 fi
 
-# The staged tree is what ships, so the built binary goes into it rather than
+# The staged tree is what ships, so the built binaries go into it rather than
 # straight into the package: the same files are then visible to a reader, to
 # install.sh and to dpkg-deb.
-install -Dm755 "$build/isle-notch" "$staged/usr/bin/isle-notch"
-command -v strip > /dev/null && strip --strip-unneeded "$staged/usr/bin/isle-notch" || true
+for program in isle-notch isle-notch-settings; do
+    install -Dm755 "$build/$program" "$staged/usr/bin/$program"
+    command -v strip > /dev/null && strip --strip-unneeded "$staged/usr/bin/$program" || true
+done
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

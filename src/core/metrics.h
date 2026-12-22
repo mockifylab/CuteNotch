@@ -60,7 +60,6 @@ inline constexpr double kCardWidthShares[] = {
     1.00, // Calendar: seven columns of days
     1.02, // Controls: three rails, each with its word and its number
     1.06, // System: a gauge and its meters, which read better spread out
-    1.04, // Settings: a row per switch, which needs room for the name and its pill
 };
 
 // The narrowest a page may be, as a share of the page's expanded width: what the
@@ -235,15 +234,6 @@ inline constexpr double kLevelNameWidth = 132;
 inline constexpr double kLevelValueWidth = 52;
 inline constexpr double kLevelNameSize = 17.5;
 inline constexpr double kLevelValueSize = 16.5;
-
-// Settings: the island's own switches, set two columns of two, with the pill at each
-// cell's right hand end. The rows are struck from the card's height rather than from
-// these measures, so the page keeps its balance at any card.
-inline constexpr double kSwitchRow = 42;
-inline constexpr double kSwitchGap = 10;
-inline constexpr double kSwitchWidth = 45;
-inline constexpr double kSwitchHeight = 26;
-inline constexpr double kSwitchNameSize = 17.5;
 
 } // namespace card
 

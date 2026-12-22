@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -16,7 +17,9 @@
 
 #include "base/dbus.h"
 #include "base/logging.h"
+#include "base/process.h"
 #include "core/metrics.h"
+#include "core/program_paths.h"
 #include "island/island_view.h"
 #include "ui/application.h"
 
@@ -365,7 +368,7 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     , m_service(service)
 {
     m_layout.setSettings(config.values());
-    // The band is the menu bar's height, which is what the settings page reads out.
+    // The band is the menu bar's height, which is what the settings application reads out.
     m_service.setMenuBarHeight(int(bar::kHeight));
     m_hidden = !config.enabled();
     m_follow = config.changed.connect([this](std::string) { applySettings(); });
@@ -374,21 +377,19 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     m_watch.onTimeout = [this] { watchMachine(); };
     followMedia();
 
-    // What this island is, and whether a newer one has been published. The answer is
-    // shown nowhere but the island's own page, and nothing is written or replaced by it.
-    m_release.installed = kVersion;
+    // Whether a newer island has been published. The island only learns the answer and
+    // writes it down; the words about it belong to the settings application.
     m_updates = std::make_unique<UpdateChecker>();
-    m_updates->onReport = [this](const UpdateChecker::Report &came) {
-        m_release = came;
+    m_updates->onReport = [](const UpdateChecker::Report &came) {
         if (came.phase == UpdateChecker::Phase::Available) {
             CF_INFO(cfIsle) << "island " << came.latest << " is published at " << came.url;
         } else if (!came.detail.empty()) {
             CF_INFO(cfIsle) << "update check: " << came.detail;
         }
-        tellRelease();
     };
-    // The app entry and a second notch both end here rather than starting another island:
-    // the running one is asked to open its own page.
+    // The gear, the desktop's entry and a second notch all end here rather than starting
+    // another island: what is asked for is the settings application, and this is the
+    // process that knows where its own files are.
     m_service.onOpenSettings = [this] { showSettings(); };
     m_service.onCheckUpdates = [this] { return checkForUpdates(); };
 }
@@ -466,13 +467,9 @@ bool IslandWindow::open(const std::string &screenName)
         writeKeyboard(fraction);
         watchMachine();
     };
-    // The island's own page: a switch goes to the file and the answer comes back as the
-    // same page drawn from what the file now holds.
-    m_view->onPref = [this](Pref which, bool value) { writePref(which, value); };
-    m_view->onShelfDays = [this](int days) { writeShelfDays(days); };
-    // The pill on the island's own page, which asks the same question the app entry and
-    // the bus do; a check already running simply says so.
-    m_view->onCheckUpdates = [this] { checkForUpdates(); };
+    // The strip's gear asks for the island's own application. The card keeps none of the
+    // switches: a band this short cannot hold a form.
+    m_view->onSettings = [this] { showSettings(); };
     // A tab the card picked is a page becoming another, and each page asks for its
     // own room, so the card morphs into the new size through the same two springs
     // that open it. The room is asked for first, as everywhere else, so one
@@ -489,7 +486,6 @@ bool IslandWindow::open(const std::string &screenName)
 
     setCardExtent(m_view->tab());
     followPrefs();
-    tellRelease();
     m_layout.setState(m_hidden ? IslandState::Rest : IslandState::Compact);
     m_layout.snap();
     reserveRoom(m_layout.box());
@@ -670,8 +666,8 @@ void IslandWindow::applySettings()
         m_window->setInputTransparent(m_hidden);
     }
     followMedia();
-    // A hand edit of the file, or a change made over the bus, moves the card's own
-    // switches too: the page says what the island does, so it reads from the same place.
+    // A hand edit of the file, or a change made over the bus, moves which pages the card
+    // keeps: the island says what it does, so it reads from the same place.
     followPrefs();
 }
 
@@ -684,111 +680,34 @@ void IslandWindow::followPrefs()
     m_view->setPrefs(prefsOf(m_config.values()));
 }
 
-// Writes one of the island's own switches. The config decides whether the value is its
-// setting to hold; either way the page is redrawn from what it kept, which is what leaves
-// a refused change with its switch still where it was rather than lying about itself.
-bool IslandWindow::writePref(Pref which, bool value)
-{
-    std::optional<std::string> refused;
-    switch (which) {
-    case Pref::Media:
-        refused = m_config.setMedia(value);
-        break;
-    case Pref::Timers:
-        refused = m_config.setTimers(value);
-        break;
-    case Pref::Shelf:
-        refused = m_config.setShelf(value);
-        break;
-    case Pref::Peek:
-        refused = m_config.setPeek(value);
-        break;
-    }
-    followPrefs();
-    return !refused;
-}
-
-void IslandWindow::writeShelfDays(int days)
-{
-    if (m_config.setShelfDays(days))
-        return;
-    followPrefs();
-}
-
 // Asks the repository the island was told to look at. Nothing here installs: the answer
-// is a word on the card's own page and a line in the log, and taking the newer island is
-// the person's to do.
+// is a line in the log and what the settings application says, and taking the newer
+// island is the person's to do.
 bool IslandWindow::checkForUpdates()
 {
     if (!m_updates || m_updates->isChecking())
         return false;
-    m_release.phase = UpdateChecker::Phase::Checking;
-    tellRelease();
     return m_updates->check(m_config.updateRepo());
 }
 
-// Opens the island's own page, which is the only place its affairs are kept. A card that
-// is closed is opened first, because a page nobody can see is not an answer to being
-// asked for it.
+// Opens the island's own application, which is where its affairs are kept now. Started
+// apart from the island, so restarting the notch leaves the page the person was filling
+// in where it is; its id is kept only so a second ask finds that page rather than
+// stacking another one over it.
 void IslandWindow::showSettings()
 {
-    if (!m_view || m_hidden)
+    if (m_settingsApp > 0 && ::kill(m_settingsApp, 0) == 0)
         return;
-    m_view->openSettings();
-    setCardExtent(Tab::Settings);
-    if (m_layout.state() != IslandState::Expanded) {
-        m_pinned = true;
-        setState(IslandState::Expanded);
+    m_settingsApp = 0;
+    const pid_t started = base::Process::startDetached(siblingProgram("isle-notch-settings"));
+    if (started < 0) {
+        std::fprintf(stderr, "isle-notch: the settings application could not be started.\n");
+        return;
     }
-    if (m_window && m_box != m_layout.box())
-        reserveRoom(m_layout.box());
-    commit();
-    m_frame.start(kFrame);
+    m_settingsApp = started;
 }
 
-// What the page says about the island's release. Each answer is a thing a person can act
-// on, rather than a state they have to look up the meaning of.
-void IslandWindow::tellRelease()
-{
-    if (!m_view)
-        return;
-    std::string word;
-    switch (m_release.phase) {
-    case UpdateChecker::Phase::Checking:
-        // Three dots rather than one ellipsis, as everywhere else on the card: the
-        // page's text has stayed in the glyphs every font is sure to carry.
-        word = "Checking...";
-        break;
-    case UpdateChecker::Phase::Current:
-        word = "Up to date";
-        break;
-    case UpdateChecker::Phase::Available: {
-        std::string tag = m_release.latest;
-        if (!tag.empty() && (tag.front() == 'v' || tag.front() == 'V'))
-            tag.erase(tag.begin());
-        word = "Update " + tag;
-        break;
-    }
-    case UpdateChecker::Phase::Unconfigured:
-        // A result rather than an instruction: the card has no field to type a
-        // repository into, so saying "set it here" would point at a control that is
-        // not there. Where to name it is the log's and the README's business.
-        word = "No repository";
-        break;
-    case UpdateChecker::Phase::Offline:
-        word = "No network";
-        break;
-    case UpdateChecker::Phase::Failed:
-        word = "Nothing found";
-        break;
-    case UpdateChecker::Phase::Idle:
-        word = "Check for updates";
-        break;
-    }
-    m_view->setRelease(m_release.installed, word);
-}
-
-// The page's media switch decides whether the island listens to the players at
+// The media setting decides whether the island listens to the players at
 // all: off leaves the card to the clock.
 void IslandWindow::followMedia()
 {

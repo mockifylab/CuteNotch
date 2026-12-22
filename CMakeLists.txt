@@ -23,6 +23,7 @@ add_library(isle-core STATIC
     src/core/island_layout.cpp
     src/core/notch_config.cpp
     src/core/notch_service.cpp
+    src/core/program_paths.cpp
     src/core/media_watcher.cpp
     src/core/update_checker.cpp)
 target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -40,6 +41,19 @@ add_executable(isle-notch
 target_link_libraries(isle-notch PRIVATE isle-core Cutefish::Toolkit)
 target_compile_options(isle-notch PRIVATE -Wall -Wextra)
 
+# The island's settings, as an application of its own: a window with a sidebar and
+# grouped rows, which is what the card's gear and the desktop entry both lead to. It
+# speaks to the running notch over the bus and to its file when none is up.
+add_executable(isle-notch-settings
+    src/settings/main.cpp
+    src/settings/notch_settings.cpp
+    src/settings/settings_colors.cpp
+    src/settings/settings_view.cpp
+    src/settings/settings_window.cpp
+    src/island/island_glyphs.cpp)
+target_link_libraries(isle-notch-settings PRIVATE isle-core Cutefish::Toolkit)
+target_compile_options(isle-notch-settings PRIVATE -Wall -Wextra)
+
 # The island drawn to a picture, for reviewing the ink without a session socket.
 add_executable(isle-notch-capture
     tools/island_capture.cpp
@@ -48,18 +62,35 @@ add_executable(isle-notch-capture
 target_link_libraries(isle-notch-capture PRIVATE isle-core Cutefish::Toolkit)
 target_compile_options(isle-notch-capture PRIVATE -Wall -Wextra)
 
+# The settings page drawn to a picture, in both appearances, for judging its ink the
+# same way — a page nobody can see until a session hands a socket over is a page nobody
+# can review.
+add_executable(isle-notch-settings-capture
+    tools/settings_capture.cpp
+    src/island/island_glyphs.cpp
+    src/settings/settings_colors.cpp
+    src/settings/settings_view.cpp)
+target_link_libraries(isle-notch-settings-capture PRIVATE isle-core Cutefish::Toolkit)
+target_compile_options(isle-notch-settings-capture PRIVATE -Wall -Wextra)
+
 enable_testing()
 find_package(GTest REQUIRED)
 
 add_executable(isle-core-tests
+    tests/main.cpp
     tests/spring_test.cpp
     tests/island_shape_test.cpp
     tests/island_layout_test.cpp
     tests/notch_config_test.cpp
     tests/notch_service_test.cpp
     tests/media_watcher_test.cpp
-    tests/update_checker_test.cpp)
-target_link_libraries(isle-core-tests PRIVATE isle-core Cutefish::Toolkit GTest::gtest_main)
+    tests/update_checker_test.cpp
+    tests/settings_view_test.cpp
+    src/island/island_glyphs.cpp
+    src/settings/settings_colors.cpp
+    src/settings/settings_view.cpp)
+# Its own main, which makes the one headless application the page tests need.
+target_link_libraries(isle-core-tests PRIVATE isle-core Cutefish::Toolkit GTest::gtest)
 # The service tests talk to a bus of their own, so they run inside one.
 find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session REQUIRED)
 add_test(NAME core-tests

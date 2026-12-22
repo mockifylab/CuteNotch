@@ -463,6 +463,54 @@ void drawGlyph(ui::Painter &painter, Glyph glyph, const ui::RectF &requested, ui
         }), painter, 0.9);
         break;
     }
+    case Glyph::Island: {
+        // The screen's top edge and the pill hanging from it, which is the island
+        // itself: the mark the application is named for.
+        pen.stroke(of([&](ui::Path &p) {
+            p.moveTo(2.4, 6.4);
+            p.lineTo(6.6, 6.4);
+            p.moveTo(17.4, 6.4);
+            p.lineTo(21.6, 6.4);
+        }), painter, 0.8);
+        pen.bar(painter, 6.6, 6.4, 10.8, 6.2, 3.1);
+        break;
+    }
+    case Glyph::Grid: {
+        // Four plates, which is what the card's pages are: a set of things the island
+        // is allowed to hold.
+        for (const double corner : {4.4, 14.2})
+            for (const double other : {4.4, 14.2})
+                pen.bar(painter, corner, other, 5.4, 5.4, 1.8);
+        break;
+    }
+    case Glyph::Cloud: {
+        // A cloud with the arrow coming down out of it, because the page asks a
+        // repository for a release rather than sending one up.
+        pen.stroke(of([&](ui::Path &p) {
+            p.arcTo({6.2, 8.0, 7.4, 7.4}, 250.0, 140.0);
+            p.arcTo({10.4, 6.6, 8.4, 8.4}, 200.0, 120.0);
+            p.lineTo(18.2, 14.6);
+            p.lineTo(6.2, 14.6);
+        }), painter, 0.85);
+        pen.stroke(of([&](ui::Path &p) {
+            p.moveTo(12.0, 12.4);
+            p.lineTo(12.0, 19.6);
+            p.moveTo(8.8, 16.4);
+            p.lineTo(12.0, 19.6);
+            p.lineTo(15.2, 16.4);
+        }), painter, 0.85);
+        break;
+    }
+    case Glyph::Info: {
+        // A ring with the dot over the stem, which is what the page says about the
+        // island rather than about a setting.
+        ui::Path ring;
+        ring.addEllipse({4.2, 4.2, 15.6, 15.6});
+        pen.stroke(ring, painter, 0.85);
+        pen.dot(painter, 12.0, 8.6, 1.15);
+        pen.bar(painter, 11.0, 11.0, 2.0, 6.0, 1.0);
+        break;
+    }
     }
 }
 

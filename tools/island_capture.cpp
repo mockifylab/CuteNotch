@@ -171,7 +171,6 @@ int main(int argc, char **argv)
 
     const std::string directory = argv[1];
     const std::string wallpaper = argc > 2 ? argv[2] : std::string();
-    const std::string release = argc > 3 ? argv[3] : std::string("Check for updates");
 
     ui::Window window;
     window.setTitle("Isle Notch");
@@ -257,10 +256,6 @@ int main(int argc, char **argv)
     // rather than with the card's own empty state.
     view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
 
-    // What the settings page says about its own release, so its header is judged with
-    // the real words in it rather than with both slots empty.
-    view.setRelease(isle::kVersion, release);
-
     // One frame per page, so each can be set against its own screenshot. The card
     // is already landed, so only the page changes — and a page changes the ink's width
     // as well, which is what the window aims its springs at when a tab is picked. The
@@ -273,7 +268,6 @@ int main(int argc, char **argv)
         {"tab-calendar", isle::Tab::Calendar},
         {"tab-controls", isle::Tab::Controls},
         {"tab-system", isle::Tab::System},
-        {"tab-settings", isle::Tab::Settings},
     };
     for (const auto &[name, tab] : pages) {
         layout.setCardExtent(isle::state::cardWidthShare(size_t(tab)));

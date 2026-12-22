@@ -8,12 +8,13 @@
 #include <string>
 #include <vector>
 
-#include "base/dbus.h"
 #include "base/event_loop.h"
+#include "base/process.h"
 #include "base/timer.h"
 #include "core/metrics.h"
 #include "core/notch_config.h"
 #include "core/notch_service.h"
+#include "core/program_paths.h"
 #include "core/update_checker.h"
 #include "island/island_window.h"
 #include "ui/application.h"
@@ -34,8 +35,8 @@ struct Options
     // for a test run that checks the contract.
     bool withoutWindow = false;
     std::string output;
-    // Started as an application rather than as the session's helper: the island's own
-    // page is what is wanted, whether this process draws it or the running one does.
+    // Started as an application rather than as the session's helper: what is wanted is
+    // the island's own settings, which is a program of its own.
     bool openSettings = false;
     bool showVersion = false;
 };
@@ -48,8 +49,7 @@ void printHelp(const char *program)
                 "Options:\n"
                 "  -h, --help            Show this help.\n"
                 "  --no-window           Serve the settings without drawing an island.\n"
-                "  --settings            Open the island's own page, asking the running\n"
-                "                        notch for it when another one is already up.\n"
+                "  --settings            Open the island's own settings application.\n"
                 "  --version             Say which island this is and leave.\n"
                 "  --output <name>       The wl_output name to hang the island from.\n"
                 "\n"
@@ -140,9 +140,20 @@ int main(int argc, char **argv)
         return 0;
     }
 
+    // The island's page is an application of its own now, so asking for it needs nothing
+    // of the notch: the page speaks to the island over the bus when one is up and to the
+    // file when none is. Started apart from this process, so the page outlives the command
+    // that asked for it.
+    if (options.openSettings) {
+        if (base::Process::startDetached(isle::siblingProgram("isle-notch-settings")) < 0) {
+            std::fprintf(stderr, "isle-notch: the settings application could not be started.\n");
+            return 1;
+        }
+        return 0;
+    }
+
     // With no compositor to draw on there is no island to make, but the settings
-    // are still worth serving, and an application asked for its page can still be
-    // handed to the notch that is already up. Only Wayland needs the display.
+    // are still worth serving. Only Wayland needs the display.
     if (const char *display = std::getenv("WAYLAND_DISPLAY"); !display || !*display)
         options.withoutWindow = true;
 
@@ -166,28 +177,8 @@ int main(int argc, char **argv)
 
     isle::NotchService service(config, application.sessionBus());
     if (application.sessionBus() && !service.serve()) {
-        // Another notch is drawing the island already. Asked for the page, this one asks
-        // the running island to open it and then leaves; otherwise it has nothing to do.
-        if (!options.openSettings)
-            return 0;
-        base::dbus::Proxy notch(application.sessionBus(), isle::NotchService::kService,
-                                isle::NotchService::kPath, isle::NotchService::kService);
-        notch.setTimeout(std::chrono::seconds(2));
-        // A notch that has hung or just gone would otherwise hold the application the
-        // icon was started for, so the asking is given a moment of its own.
-        base::Timer leave(&application.loop());
-        leave.setSingleShot(true);
-        leave.onTimeout = [&application] { application.quit(1); };
-        leave.start(std::chrono::milliseconds(2500));
-        // Held to the end of the scope: dropping it would unregister the reply, which is
-        // the only thing that tells this process the running island answered.
-        const auto asked = notch.callAsync(
-                "openSettings",
-                [&application, &leave](const base::dbus::Reply &came) {
-                    leave.stop();
-                    application.quit(came ? 0 : 1);
-                });
-        return application.run();
+        // Another notch is drawing the island already, and only one of them can.
+        return 0;
     }
 
     isle::IslandWindow window(config, service);
@@ -211,10 +202,6 @@ int main(int argc, char **argv)
                                  " %s, or run a compositor that reads that directory.\n",
                                  kPlacementDirectory);
                 }
-                // Started as an application, and the only notch: this one draws the page
-                // it was asked for.
-                if (options.openSettings)
-                    window.showSettings();
             }
         }
     }

@@ -12,16 +12,16 @@ Description: A dynamic island for the Cutefish desktop
  closed band is the menu bar's height and carries the clock; hover peeks, a tap
  opens the card, and the card holds what the notch was told to show.
  .
- Its own gear opens a settings page inside the card, so no other part of the
- desktop edits the notch; the same page is what the desktop's "Isle Notch" entry
- opens. The settings are also served over the session bus as
- org.cutefish.Notch1 for anything that wants to drive them from outside. The
- island is drawn on the shell socket the session hands over; without one the
- notch still serves its settings and draws nothing rather than drawing in the
- wrong layer.
+ Its own gear opens the CuteNotch settings application, a window of the
+ desktop's own with the island's switches in it; the same application is what
+ the desktop's "CuteNotch" entry opens. The settings are also served over the
+ session bus as org.cutefish.Notch1 for anything that wants to drive them from
+ outside. The island is drawn on the shell socket the session hands over;
+ without one the notch still serves its settings and draws nothing rather than
+ drawing in the wrong layer.
  .
  The island checks its own repository for a published release and says what it
  finds; it never installs anything. Where to look is yours to name, and until it
- is named the card says so. Hanging the island off the top edge is a placement
- the compositor grants by executable path, so this package names its own binary
- in /usr/share/cutefish/compositor/window-placement-clients.d.
+ is named the settings page says so. Hanging the island off the top edge is a
+ placement the compositor grants by executable path, so this package names its
+ own binary in /usr/share/cutefish/compositor/window-placement-clients.d.

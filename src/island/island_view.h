@@ -23,9 +23,9 @@ class Painter;
 namespace cutefish::isle {
 
 // What the card's strip switches between, in the order the design puts them left to
-// right along the card's top edge. Settings is last and has no tile of its own: the
-// gear at the strip's right hand end is what opens it, because it is the island's own
-// affairs rather than another thing to look at.
+// right along the card's top edge. The island's own affairs are not among them: the gear
+// at the strip's right hand end opens the settings application instead of a page, because
+// a panel of switches drawn in a band 34 pixels tall is a form nobody can fill in.
 enum class Tab {
     Music,
     Focus,
@@ -34,18 +34,6 @@ enum class Tab {
     Calendar,
     Controls,
     System,
-    Settings,
-};
-
-// The switch the island's own settings page offers, named for the key it writes. Every
-// one of them changes what the card does: a page of switches that answered to nothing
-// would be the island lying about itself. The island's own visibility is not among them,
-// because an island that can hide itself cannot be shown again from inside itself.
-enum class Pref {
-    Media,
-    Timers,
-    Shelf,
-    Peek,
 };
 
 // What the machine itself says, read by the window and handed over: the card's System
@@ -114,9 +102,8 @@ public:
     void setTime(const std::string &clock);
     void setTelemetry(const Telemetry &came);
 
-    // What the island's own settings page reads and changes. The window owns the file,
-    // so the card only says which switch moved: what comes back through setPrefs is the
-    // same page drawn from what the file now holds.
+    // Which of the card's pages the island keeps, and how long the shelf holds what is
+    // dropped on it. The settings are the application's affair; the card is told.
     struct Prefs {
         bool media = true;
         bool timers = true;
@@ -127,18 +114,10 @@ public:
     void setPrefs(const Prefs &came);
     const Prefs &prefs() const { return m_prefs; }
 
-    // What the island's own page says about its release: the version it is, and the
-    // word on the pill. The window words it, so the card never has to know what a
-    // repository answered. An empty pill takes the pill out of the header.
-    void setRelease(const std::string &version, const std::string &action);
-
     // Whether the island is showing the card rather than the band.
     bool showsCard() const;
     Tab tab() const { return m_tab; }
     void setTab(Tab tab);
-    // Opens the island's own page from wherever the card stands, which is what the
-    // strip's gear does and what the app entry asks the running island for.
-    void openSettings();
 
     // The Focus page's own state, which the card keeps rather than the settings:
     // it is a timer, not a preference.
@@ -155,12 +134,9 @@ public:
     std::function<void(double fraction)> onBrightness;
     std::function<void(double fraction)> onVolume;
     std::function<void(double fraction)> onKeyboard;
-    // One of the island's own settings moved: the switch the page says, and where it
-    // went. The window writes it and reads the file back, which is what answers.
-    std::function<void(Pref, bool)> onPref;
-    std::function<void(int days)> onShelfDays;
-    // The pill on the island's own page, which asks for news of a newer island.
-    std::function<void()> onCheckUpdates;
+    // The strip's gear, which asks for the island's own application rather than a page:
+    // the card has no room for the switches, and says nothing about what opens.
+    std::function<void()> onSettings;
     std::function<void(Tab)> onTabPicked;
 
 protected:
@@ -188,8 +164,6 @@ private:
         Start,
         Month,
         Segment,
-        Toggle,
-        Days,
     };
 
     // A rail the card's ink can be dragged along: the record's place, the screen's
@@ -246,7 +220,6 @@ private:
     void buildCalendar();
     void buildControls();
     void buildSystem();
-    void buildSettings();
     // The parts more than one page is made of. Each returns where the page's own
     // content can start below it.
     double buildHeader(std::optional<Glyph> trailing, const std::string &name,
@@ -268,16 +241,11 @@ private:
     // so the release knows which of the machine's dials to turn.
     void buildRail(const std::string &name, const ui::RectF &box, Glyph sign, double value,
                    int which, double s, double came);
-    // One switch: the pill that says which way it is, at the right hand end of the cell,
-    // with the whole cell answering to the pointer. The page writes its own word.
-    void buildSwitch(Pref which, bool on, const ui::RectF &box, double s, double came);
     void buildRows(const std::vector<std::string> &rows, const std::string &placeholder,
                    const ui::RectF &page, double s, double came, bool checks);
     // A page the card moves to, whether by one of the strip's tiles or by the gear. The
     // window is told either way, because each page asks for a width of its own.
     void showPage(Tab picked);
-    // Which way one of the island's own switches stands, as the file last said.
-    bool holds(Pref one) const;
 
     // The lists, filled through these so a page cannot leave a box behind.
     ui::Label *put(std::string text, const ui::RectF &box, double size, int weight, ui::Color ink,
@@ -311,9 +279,6 @@ private:
     NowPlaying m_media;
     Telemetry m_telemetry;
     Prefs m_prefs;
-    // The release line on the island's own page, as words the window chose.
-    std::string m_version;
-    std::string m_releaseAction;
     ui::Image m_cover;
     std::vector<double> m_wave;
     std::optional<std::string> m_coverLoadedFor;
@@ -343,9 +308,6 @@ private:
     double m_since = 0.0;
     double m_beats = 0.0;
     Tab m_tab = Tab::Music;
-    // Where the card was before the gear opened its own page, which is where the cross
-    // in that page's corner takes it back to.
-    Tab m_return = Tab::Music;
 
     // The Focus page's timer.
     int m_minutes = 25;

@@ -384,19 +384,6 @@ void IslandView::setPrefs(const Prefs &came)
     const bool gone = (m_tab == Tab::Focus && !came.timers) || (m_tab == Tab::Shelf && !came.shelf);
     if (gone)
         showPage(Tab::Music);
-    if (m_tab == Tab::Settings)
-        build();
-    requestPaint();
-}
-
-void IslandView::setRelease(const std::string &version, const std::string &action)
-{
-    if (version == m_version && action == m_releaseAction)
-        return;
-    m_version = version;
-    m_releaseAction = action;
-    if (m_tab == Tab::Settings)
-        build();
     requestPaint();
 }
 
@@ -414,31 +401,6 @@ void IslandView::showPage(Tab picked)
     setTab(picked);
     if (onTabPicked)
         onTabPicked(picked);
-}
-
-void IslandView::openSettings()
-{
-    if (m_tab == Tab::Settings)
-        return;
-    // Kept the way the gear keeps it: the page is the island's own affairs, so leaving it
-    // goes back to whatever the card was showing rather than to the record.
-    m_return = m_tab;
-    showPage(Tab::Settings);
-}
-
-bool IslandView::holds(Pref one) const
-{
-    switch (one) {
-    case Pref::Media:
-        return m_prefs.media;
-    case Pref::Timers:
-        return m_prefs.timers;
-    case Pref::Shelf:
-        return m_prefs.shelf;
-    case Pref::Peek:
-        return m_prefs.peek;
-    }
-    return false;
 }
 
 void IslandView::setNowPlaying(const NowPlaying &media)
@@ -653,9 +615,6 @@ void IslandView::build()
         break;
     case Tab::System:
         buildSystem();
-        break;
-    case Tab::Settings:
-        buildSettings();
         break;
     }
 
@@ -935,86 +894,6 @@ void IslandView::buildControls()
     for (size_t i = 0; i < levels.size(); ++i)
         buildRail(levels[i].name, {page.x, first + double(i) * (row + gap), page.width, row},
                   levels[i].glyph, levels[i].value, levels[i].which, s, came);
-}
-
-// The island's own affairs, opened by the gear in the strip: which of the card's pages
-// the island keeps, and how long the shelf holds what is dropped on it. Nothing here
-// sizes or shapes the island — that is the file's, and a panel that could widen the
-// card could widen it off the screen.
-void IslandView::buildSettings()
-{
-    const ui::RectF page = grownBox(pageBox());
-    const double s = scale();
-    const double came = eased(m_content);
-    const ui::Color lit = ink::text(came);
-
-    // The version, then what can be done about it: the page says what the island is
-    // before it says whether a newer one is out.
-    const double top = buildHeader(Glyph::Close, "Notch settings", lit.withAlpha(0.75 * came),
-                                   m_version, m_releaseAction, page, s, came);
-
-    struct Row {
-        Pref which;
-        const char *name;
-        bool on;
-    };
-    const Row rows[] = {
-            {Pref::Media, "Now playing", m_prefs.media},
-            {Pref::Timers, "Focus timer", m_prefs.timers},
-            {Pref::Shelf, "Shelf", m_prefs.shelf},
-            {Pref::Peek, "Open on hover", m_prefs.peek},
-    };
-
-    // Four switches, set two columns of two: a card this short has no room for one row
-    // apiece. Each line is struck from the room rather than from the design's row and the
-    // switch is centred in it, so the page keeps its measure at any card height.
-    const double days = card::kSwitchRow * s;
-    const double room = std::max(0.0, page.bottom() - top - days - card::kSwitchGap * s);
-    const double pitch = room / 2.0;
-    const double colW = (page.width - card::kHeaderGap * s) / 2.0;
-    const double pill = std::min(card::kSwitchWidth * s, colW * 0.36);
-    for (size_t i = 0; i < std::size(rows); ++i) {
-        const ui::RectF cell {page.x + double(i % 2) * (colW + card::kHeaderGap * s),
-                              top + double(i / 2) * pitch, colW, pitch};
-        // One word per switch, on the pill's own line: the card is short, and a second
-        // line of explanation under each name is what turns a panel into a paragraph.
-        put(rows[i].name, {cell.x, cell.y, std::max(40.0, cell.width - pill
-                                                    - card::kPillIconGap * s * 2),
-                           cell.height},
-            card::kSwitchNameSize * s, 500, lit.withAlpha((rows[i].on ? 0.95 : 0.5) * came));
-        buildSwitch(rows[i].which, rows[i].on, cell, s, came);
-    }
-
-    // How long the shelf keeps what it holds, which is the one setting with a number in
-    // it. It rides the card's floor, and it dims with the shelf it belongs to.
-    const double y = page.bottom() - days;
-    const double alive = m_prefs.shelf ? 1.0 : 0.35;
-    const double button = std::min(days * 0.78, card::kSwitchHeight * s * 1.2);
-    const double sign = button * 0.42;
-    const double step = card::kStepperGap * s;
-    // The two buttons first, then the number clear of the left one: struck from the
-    // card's right edge inwards, so the pair lands on the same line as the pills above.
-    const ui::RectF less {page.right() - 2 * button - step, y + (days - button) / 2, button, button};
-    const ui::RectF more {page.right() - button, y + (days - button) / 2, button, button};
-    const std::string held = std::to_string(m_prefs.shelfDays)
-            + (m_prefs.shelfDays == 1 ? " day" : " days");
-    put("Keep dropped files for", {page.x, y, colW * 1.3, days}, card::kSwitchNameSize * s, 500,
-        lit.withAlpha(0.7 * alive * came));
-    ui::Label *word = put(held, {less.x - step - card::kSwitchNameSize * s * 6.0, y,
-                                 card::kSwitchNameSize * s * 6.0, days},
-                          card::kSwitchNameSize * s, 700, lit.withAlpha(0.95 * alive * came), true,
-                          true);
-    const double wide = std::max(word->sizeHint().width, card::kSwitchNameSize * s * 4.0);
-    word->setGeometry({less.x - step - wide, y, wide, days});
-    const ui::RectF pair[2] = {less, more};
-    for (int i = 0; i < 2; ++i) {
-        const ui::RectF &box = pair[i];
-        panel(box, box.height / 2, lit.withAlpha((m_prefs.shelf ? 0.14 : 0.05) * came));
-        mark(i == 0 ? Glyph::Minus : Glyph::Plus, centred(box, sign),
-             lit.withAlpha(0.85 * alive * came), 1.9);
-        if (m_prefs.shelf)
-            pressable(padded(box, 4, 4), Pressed::Days, i == 0 ? -1 : 1);
-    }
 }
 
 void IslandView::buildFocus()
@@ -1432,25 +1311,6 @@ void IslandView::buildRail(const std::string &name, const ui::RectF &box, Glyph 
     m_rails.push_back({padded({x, box.y, wide, box.height}, 2, 6), which});
 }
 
-// One switch of the island's own page: its word, and the pill that says which way it
-// is. The whole row is the thing that answers to a tap, which is what the settings
-// window does too — a switch this small is not a target on a screen you touch.
-void IslandView::buildSwitch(Pref which, bool on, const ui::RectF &box, double s, double came)
-{
-    const ui::Color lit = ink::text(came);
-    const double wide = std::min(card::kSwitchWidth * s, box.width * 0.4);
-    const double tall = std::min({card::kSwitchHeight * s, box.height * 0.8, wide * 0.62});
-    const ui::RectF pill {box.right() - wide, box.y + (box.height - tall) / 2, wide, tall};
-    panel(pill, pill.height / 2, lit.withAlpha((on ? 0.42 : 0.14) * came));
-    const double knob = tall - std::max(2.0, tall * 0.16);
-    const ui::RectF head {on ? pill.right() - knob - knob * 0.16 : pill.x + knob * 0.16,
-                          pill.y + (pill.height - knob) / 2, knob, knob};
-    panel(head, head.height / 2, lit.withAlpha(0.98 * came));
-    // The whole cell answers to the pointer, not just the pill: the word and its switch
-    // are one thing, and a tap that misses by a few pixels should still move it.
-    pressable(box, Pressed::Toggle, int(which));
-}
-
 // The design's list: one row per thing, a rule between them, and the dim line the
 // page keeps for whatever comes next. Checks are the reminder's circles.
 void IslandView::buildRows(const std::vector<std::string> &rows, const std::string &placeholder,
@@ -1669,13 +1529,10 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
             showPage(m_shown[size_t(index)]);
         return;
     case Pressed::Cluster:
-        // The gear is the island's own affairs. It opens that page from wherever the card
-        // was, and pressing it again on the page goes back there rather than to the
-        // record, which is what the cross in its corner does too.
-        if (m_tab == Tab::Settings)
-            showPage(m_return);
-        else
-            openSettings();
+        // The gear is the island's own affairs, which live in an application of their
+        // own now: the card says who is to be asked and draws nothing of it.
+        if (onSettings)
+            onSettings();
         return;
     case Pressed::Play:
         if (onPlayPause)
@@ -1688,17 +1545,6 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
     case Pressed::Forward:
         if (onSkip)
             onSkip(true);
-        return;
-    case Pressed::Toggle:
-        // The card only says which way it was moved: the window writes the file and the
-        // answer comes back as a page drawn from what it holds, so a refusal leaves the
-        // switch where it was.
-        if (index >= 0 && size_t(index) <= size_t(Pref::Peek) && onPref)
-            onPref(Pref(index), !holds(Pref(index)));
-        return;
-    case Pressed::Days:
-        if (onShelfDays)
-            onShelfDays(m_prefs.shelfDays + index);
         return;
     case Pressed::Stepper: {
         int &at = index / 2 == 0 ? m_minutes : m_break;
@@ -1724,17 +1570,8 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
         build();
         return;
     case Pressed::Row:
-        // On the island's own page, the cross in the corner is the row the header pressed,
-        // and the pill before it asks whether a newer island has been published.
-        if (m_tab == Tab::Settings && index == 1) {
-            showPage(m_return);
-            return;
-        }
-        if (m_tab == Tab::Settings && index == 0) {
-            if (onCheckUpdates)
-                onCheckUpdates();
-            return;
-        }
+        // A page's own row — the mark in a header's corner, a line of the System
+        // page — is still the card's surface, so it falls to the tap below.
         break;
     case Pressed::Scrub:
     case Pressed::Nothing:

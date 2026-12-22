@@ -116,7 +116,7 @@ done
 echo "isle-notch install: $placed placed, $skipped left alone. Manifest: $manifest"
 echo
 echo "To take it back off: sudo $0 --revert"
-echo "To open its settings: isle-notch --settings, or the Isle Notch entry"
+echo "To open its settings: isle-notch-settings, or the CuteNotch entry"
 echo
 echo "Note: the island places itself along the top edge, which the compositor allows"
 echo "by executable path. This package names /usr/bin/isle-notch in"

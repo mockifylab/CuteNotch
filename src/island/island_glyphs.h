@@ -10,10 +10,11 @@ class Painter;
 
 namespace cutefish::isle {
 
-// The island's own marks, drawn rather than loaded: the card's tabs, its controls
-// and the little state glyphs in its strip. Each is designed on a 24 by 24 grid and
-// scaled into whatever box it is given, so one set serves the band, the strip and
-// the page's previews without a file to install or a size to get wrong.
+// The island's marks and the settings application's, drawn rather than loaded: the
+// card's tabs, its controls, the little state glyphs in its strip, and the sidebar's
+// four doors. Each is designed on a 24 by 24 grid and scaled into whatever box it is
+// given, so one set serves the band, the strip, the page's previews and the window
+// without a file to install or a size to get wrong.
 //
 // They are strokes where the design draws with a line and fills where it draws a
 // shape, which is why the weight travels with the call.
@@ -54,6 +55,11 @@ enum class Glyph {
     Sliders,
     ArrowDown,
     ArrowUp,
+    // The settings application's own doors.
+    Island,
+    Grid,
+    Cloud,
+    Info,
 };
 
 // Draws the mark inside box, which it fills along its shorter axis so a wide box

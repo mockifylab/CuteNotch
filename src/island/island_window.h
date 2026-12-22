@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <sys/types.h>
 
 #include "base/signal.h"
 #include "base/timer.h"
@@ -19,7 +20,6 @@
 namespace cutefish::isle {
 
 enum class Tab;
-enum class Pref;
 
 class IslandView;
 
@@ -55,10 +55,10 @@ public:
     void setClock(const std::string &clock, const std::string &day);
 
     // Asks where the island is published whether a newer one is out. False when a
-    // check is already running; the answer lands on the island's own page either way.
+    // check is already running; the answer is the settings application's to say.
     bool checkForUpdates();
-    // Opens the card at the island's own page, which is what the app entry and a
-    // second notch ask the running one for.
+    // Starts the island's own settings application, which is what the card's gear, the
+    // desktop's entry and a second notch ask the running island for.
     void showSettings();
 
     IslandState state() const { return m_layout.state(); }
@@ -73,18 +73,13 @@ private:
     // The screen the island hangs from, and its place in the global layout, which
     // the session changes when a monitor comes, goes or moves.
     bool aimAt(const std::string &screenName);
-    // Listens to the players, or stops: the page's media switch decides both.
+    // Listens to the players, or stops: the media setting decides both.
     void followMedia();
     // Reads what the machine says, for the card's System and Controls pages: the load,
     // the memory, the battery, the traffic and the levels, out of /proc and /sys.
     void watchMachine();
-    // Hands the island's own settings page what the file holds, and writes what it moves.
+    // Hands the card what the file holds about which pages it keeps.
     void followPrefs();
-    // Puts the release report in front of the person: the version the island is, and
-    // the word on the pill that says what can be done about it.
-    void tellRelease();
-    bool writePref(Pref which, bool value);
-    void writeShelfDays(int days);
     void setCardExtent(Tab picked);
     void setState(IslandState state);
     // One frame of spring motion; ends the timer once the shape has landed.
@@ -111,10 +106,11 @@ private:
     std::unique_ptr<MediaWatcher> m_media;
     cutefish::base::Subscription m_mediaChanged;
 
-    // The island's own release news, and the last report of it, which is what the
-    // settings page's pill says.
+    // The island's own release news, asked for over the bus and written to the log.
     std::unique_ptr<UpdateChecker> m_updates;
-    UpdateChecker::Report m_release;
+    // The settings application this island started, or 0 for none. Only an id, kept so a
+    // second ask can find the page that is already up; the island is not its parent.
+    pid_t m_settingsApp = 0;
 
     ui::SizeF m_box {0, 0};
     // What the machine's counters read at the last look, which is what turns /proc's
