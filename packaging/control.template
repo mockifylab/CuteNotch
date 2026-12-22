@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: Aasif <aasif@localhost>
 Installed-Size: @SIZE@
-Depends: libc6, cutefish-toolkit (>= 1.0)
+Depends: libc6, cutefish-toolkit (>= 1.0~git)
 Recommends: curl
 Section: x11
 Priority: optional
