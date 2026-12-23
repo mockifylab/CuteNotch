@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <filesystem>
 #include <vector>
 
 #include "base/event_loop.h"
@@ -76,6 +78,21 @@ bool usableRepository(const std::string &repo)
     });
 }
 
+// Whether a published file is a Debian package by the name it was published under. The
+// download address is checked for its own safety separately, since that becomes a path.
+bool isPackage(const std::string &name)
+{
+    return name.size() >= 5 && name.rfind(".deb") == name.size() - 4;
+}
+
+// A transfer program's exit code, read as the island reads it: 6, 7 and 28 are the host, the
+// port and the time running out, which mean nothing could be reached rather than that what was
+// asked for is not there.
+bool outOfReach(int exitCode)
+{
+    return exitCode == 6 || exitCode == 7 || exitCode == 28;
+}
+
 } // namespace
 
 bool versionNewer(const std::string &candidate, const std::string &installed)
@@ -111,12 +128,65 @@ UpdateChecker::~UpdateChecker() = default;
 
 bool UpdateChecker::isChecking() const
 {
-    return m_checking;
+    return m_activity == Phase::Checking;
+}
+
+bool UpdateChecker::isBusy() const
+{
+    return m_busy;
+}
+
+bool UpdateChecker::run(const std::string &program, const std::vector<std::string> &arguments,
+                        Phase whileRunning, Phase onSuccess, const std::string &whatFailed,
+                        std::function<void(Report &)> then)
+{
+    if (m_busy)
+        return false;
+
+    m_busy = true;
+    m_activity = whileRunning;
+    m_process = std::make_unique<base::Process>(m_loop);
+    m_process->setStandardErrorForwarded(false);
+    m_process->onFinished = [this, onSuccess, whatFailed, then = std::move(then)](int exitCode,
+                                                                                 bool crashed) {
+        if (!m_busy)
+            return;
+        m_busy = false;
+        m_activity = Phase::Idle;
+
+        Report report = m_found;
+        report.installed = kVersion;
+        if (crashed || exitCode != 0) {
+            report.phase = outOfReach(exitCode) ? Phase::Offline : Phase::Failed;
+            report.detail = outOfReach(exitCode) ? "GitHub could not be reached" : whatFailed;
+        } else {
+            report.phase = onSuccess;
+            if (then)
+                then(report);
+        }
+        m_found = report;
+        m_process.reset();
+        if (onReport)
+            onReport(report);
+    };
+
+    if (!m_process->start(program, arguments)) {
+        m_busy = false;
+        m_activity = Phase::Idle;
+        m_process.reset();
+        Report report = m_found;
+        report.phase = Phase::Failed;
+        report.detail = "No " + program + " to ask with";
+        if (onReport)
+            onReport(report);
+        return false;
+    }
+    return true;
 }
 
 bool UpdateChecker::check(const std::string &repo)
 {
-    if (m_checking)
+    if (m_busy)
         return false;
 
     if (!usableRepository(repo)) {
@@ -129,28 +199,25 @@ bool UpdateChecker::check(const std::string &repo)
         return true;
     }
 
-    Report held;
-    held.url = "https://github.com/" + repo + "/releases";
-    m_checking = true;
+    m_found = Report();
+    const std::string asked = asking(repo);
+    m_busy = true;
+    m_activity = Phase::Checking;
     m_process = std::make_unique<base::Process>(m_loop);
     m_process->setStandardErrorForwarded(false);
 
-    const std::string asked = asking(repo);
     m_process->onFinished = [this, repo, asked](int exitCode, bool crashed) {
-        if (!m_checking)
+        if (!m_busy)
             return;
-        m_checking = false;
+        m_busy = false;
+        m_activity = Phase::Idle;
         const std::string body = m_process ? m_process->standardOutput() : std::string();
 
         Report report;
         report.url = asked;
         if (crashed || exitCode != 0) {
-            // 6 and 7 are the host and the port, 28 is the time running out; all
-            // three mean the machine could not be reached rather than that the
-            // island is behind. 22 is an answer that says there is nothing there.
-            const bool outOfReach = exitCode == 6 || exitCode == 7 || exitCode == 28;
-            report.phase = outOfReach ? Phase::Offline : Phase::Failed;
-            report.detail = outOfReach ? "GitHub could not be reached"
+            report.phase = outOfReach(exitCode) ? Phase::Offline : Phase::Failed;
+            report.detail = outOfReach(exitCode) ? "GitHub could not be reached"
                                        : (exitCode == 22 ? "No release is published at " + repo
                                                          : "The transfer failed");
         } else {
@@ -160,11 +227,18 @@ bool UpdateChecker::check(const std::string &repo)
                 report.detail = "The answer was not a release";
             } else {
                 report.latest = found.tag;
+                report.asset = found.asset;
                 report.url = found.url.empty() ? asked : found.url;
-                report.phase = versionNewer(found.tag, kVersion) ? Phase::Available
-                                                                : Phase::Current;
+                // A newer release with no package beside it is still worth saying, but the
+                // page cannot take it, so it is said as the page rather than as an update.
+                report.phase = versionNewer(found.tag, kVersion)
+                        ? (found.asset.empty() ? Phase::Failed : Phase::Available)
+                        : Phase::Current;
+                if (found.asset.empty() && versionNewer(found.tag, kVersion))
+                    report.detail = "Version " + found.tag + " is published without a package";
             }
         }
+        m_found = report;
         m_process.reset();
         if (onReport)
             onReport(report);
@@ -180,13 +254,14 @@ bool UpdateChecker::check(const std::string &repo)
                                    agent,
                                    "--header",
                                    "Accept: application/vnd.github+json",
-                                   asked})) {
-        m_checking = false;
+                                   asking(repo)})) {
+        m_busy = false;
+        m_activity = Phase::Idle;
         m_process.reset();
         Report report;
         report.phase = Phase::Failed;
         report.detail = "No transfer program to ask with";
-        report.url = held.url;
+        report.url = "https://github.com/" + repo + "/releases";
         if (onReport)
             onReport(report);
         return false;
@@ -194,15 +269,111 @@ bool UpdateChecker::check(const std::string &repo)
     return true;
 }
 
+bool UpdateChecker::download()
+{
+    if (m_busy)
+        return false;
+
+    const std::string name = packageName(m_found.asset);
+    if (name.empty()) {
+        Report report = m_found;
+        report.phase = Phase::Failed;
+        report.detail = "No package was found to take";
+        if (onReport)
+            onReport(report);
+        return false;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDirectory(), ec);
+    const std::string into = (std::filesystem::path(cacheDirectory()) / name).string();
+
+    // A package brought down before is put where it was put, so a person who was asked for
+    // leave and did not give it does not pay for the download twice.
+    if (!ec && std::filesystem::exists(into) && std::filesystem::file_size(into, ec) > 0) {
+        Report report = m_found;
+        report.phase = Phase::Downloaded;
+        report.file = into;
+        m_found = report;
+        if (onReport)
+            onReport(report);
+        return true;
+    }
+
+    const std::string asset = m_found.asset;
+    const std::string agent = std::string("isle-notch/") + kVersion;
+    return run("curl",
+               {"--silent", "--show-error", "--fail", "--location", "--max-time", "300",
+                "--user-agent", agent, "--output", into, asset},
+               Phase::Downloading, Phase::Downloaded, "The package could not be brought down",
+               [into, asset](Report &report) {
+                   report.asset = asset;
+                   report.file = into;
+               });
+}
+
+bool UpdateChecker::install()
+{
+    if (m_busy)
+        return false;
+
+    const std::string file = m_found.file;
+    if (file.empty() || !std::filesystem::exists(file)) {
+        Report report = m_found;
+        report.phase = Phase::Failed;
+        report.detail = "The package is not here to install";
+        if (onReport)
+            onReport(report);
+        return false;
+    }
+
+    // dpkg rather than apt: this puts the island's own package in and touches nothing else,
+    // so asking for an update cannot quietly move the desktop under the person asking. The
+    // installer is pkexec's, which is the session's own way of being asked for a password.
+    return run("pkexec", {"/usr/bin/dpkg", "--install", file}, Phase::Installing,
+               Phase::Installed, "The installer refused, or the package does not fit",
+               [file](Report &report) { report.file = file; });
+}
+
 void UpdateChecker::cancel()
 {
-    if (!m_checking)
+    if (!m_busy)
         return;
-    m_checking = false;
+    m_busy = false;
+    m_activity = Phase::Idle;
     if (m_process) {
         m_process->kill();
         m_process.reset();
     }
+}
+
+std::string UpdateChecker::packageName(const std::string &asset)
+{
+    const auto last = asset.find_last_of('/');
+    if (last == std::string::npos)
+        return {};
+    std::string name = asset.substr(last + 1);
+    // An address carries its query after a "?" or a "#"; the name is what precedes them.
+    for (const char cut : {'?', '#'}) {
+        const auto at = name.find(cut);
+        if (at != std::string::npos)
+            name.erase(at);
+    }
+    // Only a Debian package is worth taking, and only a plain name is worth writing down:
+    // a path, or a name that could become one, is not this island's business.
+    if (!isPackage(name) || name.find("..") != std::string::npos
+        || name.find('/') != std::string::npos)
+        return {};
+    return name;
+}
+
+std::string UpdateChecker::cacheDirectory()
+{
+    if (const char *xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+        return std::string(xdg) + "/cutefish/isle-notch";
+    if (const char *home = std::getenv("HOME"); home && *home)
+        return std::string(home) + "/.cache/cutefish/isle-notch";
+    return "/tmp/isle-notch";
 }
 
 UpdateChecker::Published UpdateChecker::parseRelease(const std::string &body)
@@ -216,8 +387,30 @@ UpdateChecker::Published UpdateChecker::parseRelease(const std::string &body)
     found.url = (*read)["html_url"].toString();
     // A release answers with its tag; anything else, a login page or an error
     // document included, has no tag to speak of.
-    if (found.tag.empty())
+    if (found.tag.empty()) {
         found.url.clear();
+        return found;
+    }
+
+    // The release's own files, of which the island wants the Debian package. One built for
+    // this machine's architecture is preferred, because a release that carries several
+    // publishes them all; a release that carries one package of no architecture said is
+    // taken as it comes rather than being passed over.
+    const auto &assets = (*read)["assets"];
+    if (assets.isArray()) {
+        std::vector<std::string> takes;
+        for (const auto &one : assets.toArray()) {
+            const std::string named = one["name"].toString();
+            const std::string down = one["browser_download_url"].toString();
+            if (!isPackage(named) || packageName(down).empty())
+                continue;
+            takes.push_back(down);
+        }
+        const auto ours = std::find_if(takes.begin(), takes.end(), [](const std::string &down) {
+            return packageName(down).find("amd64") != std::string::npos;
+        });
+        found.asset = ours != takes.end() ? *ours : (takes.empty() ? std::string() : takes.front());
+    }
     return found;
 }
 

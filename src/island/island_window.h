@@ -95,6 +95,11 @@ private:
     // The band's slow beat once the springs have landed: the pair still blinks, and
     // nothing else on a closed island moves.
     void beat();
+    // Whether the band has a pair worth drawing, which is the only thing the beat is for.
+    // Asked whenever the island's own business changes, because the beat used to be started
+    // as a side effect of the springs landing — and an island that opens with nothing to
+    // animate, or that finishes a welcome without a resize, never landed anything.
+    void rearmBeat();
     // Lets the band go back to its idle width, whichever way the welcome ended.
     void endWelcome();
     // The room the window asks the compositor to hold, which is a request the
@@ -164,6 +169,10 @@ private:
     // Whether the band is stretched for the welcome right now, so a card opening can let
     // the air out of it rather than waiting for its clock.
     bool m_welcoming = false;
+    // A card that has been asked to close is owed one more thing at the end of its springs:
+    // the pair leaning the way it went, which cannot be said while the housing is still
+    // covering them.
+    bool m_owedReact = false;
     // The session coming back: logind's unlock, and a session starting under this one.
     std::unique_ptr<SessionWatcher> m_session;
     cutefish::base::Subscription m_unlocked;

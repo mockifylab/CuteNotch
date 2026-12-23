@@ -25,6 +25,10 @@ enum class SettingsColor : uint16_t {
     BrandPlateEdge,
     // The pill a read-only row's answer sits in, and the pills in the bar.
     ReadingBackground,
+    // The one plate a number and the pair of buttons that move it share. Its own colour rather
+    // than the toolkit's button, because the buttons' plates have to vanish into it.
+    StepPlate,
+    StepPlateEdge,
     // The dot in the bar's state pill: lit when an island answers, dull when none does.
     StatusOn,
     StatusIdle,

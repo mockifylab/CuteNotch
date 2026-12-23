@@ -3,10 +3,13 @@
 
 #include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "base/timer.h"
 #include "core/update_checker.h"
+#include "island/companion_eyes.h"
 #include "ui/color_mixer.h"
 #include "ui/view.h"
 
@@ -64,6 +67,11 @@ struct IslandState
     // The line under the check: what the island's release was found to be, or why it
     // could not be said. Empty until someone asks.
     std::string updateLine;
+    // What pressing the update button now does, said as its own words. Empty is the plain
+    // ask for news; the stages that follow name themselves, because a button that goes on
+    // saying "Check for Update" after an update is in hand is a button that lies.
+    std::string updateAction;
+    // Whether a stage of the update is running, which is when the button is not to be aimed at.
     bool checking = false;
 };
 
@@ -79,15 +87,21 @@ class SettingsView : public ui::View
 {
 public:
     // The strip the window's buttons, the name, the switcher and the state share, drawn
-    // over the top of this page.
-    static constexpr double kHeaderHeight = 58;
+    // over the top of this page. Tall enough for the name and its build to sit one over the
+    // other, which is how the bar is arranged, and for the window's own buttons above them.
+    static constexpr double kHeaderHeight = 135;
     // The page's own margins, the room its cards keep from each other, and the corners
     // they are drawn with.
-    static constexpr double kMargin = 22;
-    static constexpr double kCardGap = 16;
+    static constexpr double kMargin = 25;
+    static constexpr double kCardGap = 18;
     static constexpr double kCardRadius = 14;
-    static constexpr double kBannerHeight = 130;
-    static constexpr double kWidth = 880;
+    static constexpr double kBannerHeight = 146;
+    static constexpr double kWidth = 960;
+    // How tall the page has to be for the tallest group's cards and the words under them to be
+    // said whole. The design sheet is cut off short of this, so its last row runs past its own
+    // window; a page that squeezed everything into the sheet's height instead would crush the
+    // rows into their own separators.
+    static constexpr double kHeight = 700;
     // The four groups, which is how many banners and how many cards the page holds.
     static constexpr size_t kSectionCount = 4;
 
@@ -95,11 +109,20 @@ public:
 
     // What the page says now. Every row is refreshed, including the ones the user did
     // not touch, because a notch that moved a setting on its own has to be followed.
-    void setState(const IslandState &state);
-    const IslandState &state() const { return m_state; }
+    void setState(const IslandState &state);    const IslandState &state() const { return m_state; }
 
     void setSection(Section section);
     Section section() const { return m_section; }
+
+    // One frame of the picture's own clock, in seconds. The pair in the banner's picture of the
+    // band are the same companion the island wears, on the same kind of clock, so the preview
+    // blinks and looks about rather than being two white marks that never move. The page runs
+    // it from a timer of its own when it is a window; the capture harness runs it by hand when
+    // it is a picture, which is what keeps a captured page showing the same eyes every time.
+    void advanceEyes(double seconds);
+    // What the picture's pair are doing, which is what a test watches to be sure they are
+    // doing something.
+    CompanionEyes::Look preview() const { return m_preview.look(); }
 
     // A row the user moved, by the name the notch uses for it. The window answers for
     // them: what comes back through setState is the page drawn from what the island
@@ -107,15 +130,17 @@ public:
     std::function<void(std::string name, bool value)> onSwitch;
     std::function<void(std::string name, int value)> onNumber;
     std::function<void(std::string name, std::string value)> onText;
-    std::function<void()> onCheckUpdates;
+    // The update button, which does whatever the state says the next stage of the update is:
+    // ask, take the package down, put it in. The page does not know which it is asking for,
+    // only what it last said, so the answer is what moves it on.
+    std::function<void()> onUpdate;
     // Asked of a machine whose island is not up: start it, rather than leave the page
     // with nothing to talk to.
     std::function<void()> onStartIsland;
 
 protected:
     void layout() override;
-    void paint(ui::Painter &painter) override;
-    // The page takes the pointer so its controls are reachable, and handles nothing with it:
+    void paint(ui::Painter &painter) override;    // The page takes the pointer so its controls are reachable, and handles nothing with it:
     // a press always lands on the switch, the rail or the button under the cursor.
     bool acceptsPointer() const override { return true; }
 
@@ -137,6 +162,9 @@ private:
         // enough values that dragging a rail over them is the slower way to choose.
         ui::Button *less = nullptr;
         ui::Button *more = nullptr;
+        // The one plate the pair of buttons and the number between them share, which is what
+        // makes a stepper read as a single control rather than as three.
+        ui::RectF pill;
         ui::RectF box;
     };
     // One card of the group shown: its name over its rows, and the words said under it
@@ -185,6 +213,10 @@ private:
     // One row's control, at its right hand end, with the words kept clear of it.
     void placeControl(Row &row, double inside);
     void sync();
+    // The glass the page's inks are laid over: the window asks its compositor to blur what is
+    // behind it, the way the toolkit's own dialogs and menus do, so a translucent card is a
+    // frosted one rather than a film over whatever happens to be on the desktop.
+    void frost();
     // The island's own silhouette, drawn from the state the rows are set from, in the
     // banner's right hand side.
     void drawPreview(ui::Painter &painter, const ui::RectF &screen);
@@ -215,6 +247,16 @@ private:
     ui::Label *m_releaseWords = nullptr;
     ui::Label *m_runningWords = nullptr;
     Banner m_banners[kSectionCount];
+    // The pair the banner's picture wears, and the clock they move on: the same state machine
+    // the band itself runs, so a blink in the picture is the island's own blink rather than a
+    // drawing of one.
+    CompanionEyes m_preview;
+    base::Timer m_beat;
+    // What the window was last asked to frost, and whether it said it draws the blur. A page
+    // laid out before its window was mapped has nothing to be blurred yet, so it asks again.
+    ui::RectF m_frost;
+    std::optional<bool> m_frostDark;
+    bool m_frosted = false;
     // The window's buttons, over the top of the page rather than in a band of their own.
     ui::WindowHeader *m_bar = nullptr;
     // The switcher between the four groups, with its plate sliding from one to the next.
@@ -229,10 +271,14 @@ private:
     ui::TextField *m_repo = nullptr;
     // What the island's release was found to be, said under the check.
     ui::Label *m_updateLine = nullptr;
-    // The plates the bar draws under its words, and the badge the island's mark sits in.
+    // The plate the bar draws under the island's own state, and the pill its build's number
+    // sits in under the name.
     ui::RectF m_versionPill;
     ui::RectF m_statusPill;
     ui::RectF m_badge;
+    // Where the switcher was put, which is where its marks are drawn beside its words: the
+    // control divides its own width between its buttons, so the four boxes follow from this.
+    ui::RectF m_tabsBox;
     ui::RectF m_banner[kSectionCount];
 };
 

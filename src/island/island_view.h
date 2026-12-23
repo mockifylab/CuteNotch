@@ -15,6 +15,7 @@
 #include "core/media_watcher.h"
 #include "core/notification_store.h"
 #include "island/companion_eyes.h"
+#include "island/companion_ink.h"
 #include "island/island_glyphs.h"
 #include "ui/image.h"
 #include "ui/view.h"
@@ -70,6 +71,13 @@ struct Telemetry {
     double brightness = -1.0;
     double keyboard = -1.0;
     double volume = -1.0;
+    // The root filesystem, in the machine's own bytes: what is held and what there is. Both
+    // stay at nothing when the disk could not be opened, which the page says as dashes.
+    double diskUsed = 0.0;
+    double diskTotal = 0.0;
+    // The processor's temperature in degrees, or -1 when the kernel has no sensor the island is
+    // willing to call the machine's own. A board sensor and a drive sensor are not this number.
+    double thermal = -1.0;
     // Whether the sink is muted, and what the compositor's night light says: `nightLight`
     // is whether the display can be warmed at all, `nightShift` whether it is. A pill for
     // either is drawn only when the machine has the thing to answer for.
@@ -176,6 +184,10 @@ public:
     // picture to judge, and whether the machine was used, which is what wakes them.
     CompanionEyes::Look look() const { return m_eyes.look(); }
     void noteActivity() { m_eyes.noteActivity(); }
+    // The pair blink and lean the way asked, which is what the band says as the card opens
+    // (left) and once it has finished closing (right). Asked of the window, which is the one
+    // that knows which way the housing is going.
+    void reactEyes(int way);
     // Whether the band still has something to draw, which is what keeps a window awake
     // at its own slow beat rather than at the springs' fast one.
     bool eyesAwake() const;
@@ -390,6 +402,10 @@ private:
     // business: a card takes the pair out of the way rather than wearing them.
     CompanionEyes m_eyes;
     bool m_welcome = false;
+    // Where the pair is drawn, which the band's words decide: a welcome is centred as one
+    // thing — the pair, its gap, and the word — so the eyes have to be told where they went
+    // rather than kept in the middle of a band that now holds a sentence.
+    double m_eyesLeft = 0.0;
     ui::Image m_cover;
     std::vector<double> m_wave;
     // The load as it has read lately, oldest first, which is the System page's sparkline.

@@ -3,6 +3,7 @@
 #include "island/island_window.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -15,6 +16,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <sys/statvfs.h>
 
 #include "base/dbus.h"
 #include "base/logging.h"
@@ -123,6 +126,76 @@ bool readMemory(double &used, double &total)
     total = held * 1024.0;
     used = (held - free_) * 1024.0;
     return true;
+}
+
+// What the machine's own filesystem holds and how much of it there is, in bytes. The root is
+// what the card answers for: it is the one mount that is always there, and the number a person
+// means when they ask how full the machine is. The arithmetic is df's — what is not free is
+// held, against the blocks the filesystem has rather than the ones left to write into.
+bool readDisk(double &used, double &total)
+{
+    struct statvfs probe {};
+    if (statvfs("/", &probe) != 0 || probe.f_blocks == 0)
+        return false;
+    const double block = double(probe.f_frsize ? probe.f_frsize : probe.f_bsize);
+    total = double(probe.f_blocks) * block;
+    used = total - double(probe.f_bfree) * block;
+    return total > 0 && used >= 0;
+}
+
+// Whether a sensor's own name says it belongs to the processor. The kernel spells the same
+// chip with dashes in one door and underscores in the other, so both are folded before the
+// names are looked for. A drive's sensor and a board's are not this reading.
+bool namesCpu(const std::string &raw)
+{
+    std::string name;
+    for (char one : raw)
+        name += one == '-' ? '_' : char(std::tolower(one));
+    static const char *const wanted[] = {"coretemp", "k10temp", "zenpower", "pkg_temp",
+                                        "cpu_thermal", "soc_thermal", "acpitz", "cpu_temp"};
+    for (const char *one : wanted)
+        if (name.find(one) != std::string::npos)
+            return true;
+    return false;
+}
+
+// One number out of a sysfs file, which is how every sensor under the kernel is read.
+double readSensor(const std::string &path)
+{
+    std::fstream file(path);
+    std::string line;
+    if (!file.is_open() || !std::getline(file, line))
+        return -1;
+    return firstNumber(line, 0);
+}
+
+// The processor's temperature in degrees, or -1 when the kernel has no sensor willing to say
+// it is the processor's. Both doors are walked by index rather than listed, because a
+// directory cannot be read without a filesystem helper and the indices are few and fixed. The
+// files carry millidegrees.
+double readThermal()
+{
+    for (int index = 0; index < 16; ++index) {
+        const std::string base = "/sys/class/hwmon/hwmon" + std::to_string(index);
+        std::fstream named(base + "/name");
+        std::string chip;
+        if (!named.is_open() || !std::getline(named, chip) || !namesCpu(chip))
+            continue;
+        const double milli = readSensor(base + "/temp1_input");
+        if (milli > 0)
+            return milli / 1000.0;
+    }
+    for (int index = 0; index < 12; ++index) {
+        const std::string base = "/sys/class/thermal/thermal_zone" + std::to_string(index);
+        std::fstream named(base + "/type");
+        std::string kind;
+        if (!named.is_open() || !std::getline(named, kind) || !namesCpu(kind))
+            continue;
+        const double milli = readSensor(base + "/temp");
+        if (milli > 0)
+            return milli / 1000.0;
+    }
+    return -1;
 }
 
 // The first battery the machine has, and whether it is on its charger.
@@ -652,6 +725,9 @@ bool IslandWindow::open(const std::string &screenName)
     commit();
     m_window->setInputTransparent(m_hidden);
     m_window->setOpacity(m_hidden ? 0.0 : 1.0);
+    // The island opens at rest, with no springs to land and so no frame to ask what comes
+    // next: the pair are started here, or they would sit still until something moved.
+    rearmBeat();
 
     // A monitor that comes, goes or moves takes the island with its own, so the
     // band keeps hanging from the top edge of the screen it was opened on.
@@ -754,6 +830,8 @@ void IslandWindow::watchMachine()
     }
 
     readBattery(came.battery, came.charging);
+    readDisk(came.diskUsed, came.diskTotal);
+    came.thermal = readThermal();
 
     if (const std::optional<Link> link = readLink()) {
         came.network = link->name;
@@ -881,8 +959,12 @@ void IslandWindow::endWelcome()
     if (m_view)
         m_view->setWelcoming(false);
     m_layout.setWelcome(false);
-    if (!m_window || m_box == m_layout.box())
+    if (!m_window || m_box == m_layout.box()) {
+        // Nothing to animate, so nothing will ever reach the tail of a frame to ask for the
+        // pair back. The welcome stopped them; this is where they are let go again.
+        rearmBeat();
         return;
+    }
     reserveRoom(m_layout.box());
     commit();
     m_frame.start(kFrame);
@@ -894,6 +976,22 @@ void IslandWindow::beat()
     if (!m_window || !m_view)
         return;
     m_view->advanceInk(kBeatSeconds);
+}
+
+// Whether the band has a pair worth drawing, and the beat that draws them. The springs get
+// the fast clock and the pair get this one, so whoever stops the springs has to say what
+// becomes of the slow one: it used to be started only from the tail of a frame, which an
+// island that opened with nothing to animate, or that let a welcome out without a resize,
+// never reached — and a band that never reached it wore two eyes that did nothing at all.
+void IslandWindow::rearmBeat()
+{
+    const bool owed = m_window && m_view && !m_hidden
+            && m_layout.state() != IslandState::Expanded && !m_frame.isActive()
+            && m_view->eyesAwake();
+    if (owed)
+        m_beat.start(kBeat);
+    else
+        m_beat.stop();
 }
 
 void IslandWindow::applySettings()
@@ -922,6 +1020,9 @@ void IslandWindow::applySettings()
     // keeps: the island says what it does, so it reads from the same place.
     followPrefs();
     followFeatures();
+    // The companion is the one setting that decides whether the band has anything to draw at
+    // all, so the beat is asked about here rather than left to a frame that may never come.
+    rearmBeat();
 }
 
 // What the island's own page is told about itself. The version is the one it was built
@@ -1021,6 +1122,15 @@ void IslandWindow::setState(IslandState state)
         return;
     if (state == IslandState::Expanded)
         endWelcome();
+    // The pair are told which way the housing is going: left as the card opens, and the
+    // right lean owed to them once a close has finished. Asked here rather than from the
+    // pointer, because a tap, a drag and a hover all open the same way from here.
+    if (state == IslandState::Expanded) {
+        if (m_view)
+            m_view->reactEyes(-1);
+    } else if (m_layout.state() == IslandState::Expanded) {
+        m_owedReact = true;
+    }
     // The card opens on the record, wherever the last look left it. Before the room
     // is asked for, because each page is a width of its own and the animation is
     // measured against the room it lands in.
@@ -1087,13 +1197,17 @@ void IslandWindow::tick()
     }
     m_frame.stop();
     m_window->setInputTransparent(m_hidden);
+    // The card is gone, so the pair can be seen again: a close is answered with the same
+    // lean the open was, the other way, once there is a band left to lean on.
+    if (m_owedReact && !moving) {
+        m_owedReact = false;
+        if (m_view)
+            m_view->reactEyes(1);
+    }
     // The band is still, but the pair in it is not. They go on their own slower clock,
     // which stops the moment there is nothing left to move: a card, or an island turned
     // off, costs no frames at all.
-    if (m_view && m_view->eyesAwake() && !m_hidden)
-        m_beat.start(kBeat);
-    else
-        m_beat.stop();
+    rearmBeat();
 }
 
 void IslandWindow::commit()

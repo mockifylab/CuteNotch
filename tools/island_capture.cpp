@@ -286,6 +286,11 @@ int main(int argc, char **argv)
     machine.nightShift = false;
     machine.hasQuiet = true;
     machine.quiet = false;
+    // The System page's foot. The harness is told rather than reading the machine itself, so a
+    // picture of the card is the same picture whoever made it and whatever they had running.
+    machine.diskUsed = 214.0 * 1024 * 1024 * 1024;
+    machine.diskTotal = 477.0 * 1024 * 1024 * 1024;
+    machine.thermal = 54;
     // The load the System page draws its sparkline from: the card keeps what it is told, so
     // a history is what a machine that has been running for a minute reads as.
     for (int i = 0; i < 14; ++i) {

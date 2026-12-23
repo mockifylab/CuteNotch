@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +19,9 @@ using namespace cutefish;
 namespace {
 
 constexpr uint64_t kFrameNs = 1000000000;
+// The page's own clock, which is the band's beat: the picture in the banner and the island on
+// the top edge are wound forward at the same rate.
+constexpr double kBeat = 1.0 / 30.0;
 
 // Every view under a view, the view itself first, in the order they were added.
 std::vector<ui::View *> allOf(ui::View *parent)
@@ -92,7 +96,7 @@ class SettingsViewTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        m_window.resize({isle::SettingsView::kWidth, 640});
+        m_window.resize({isle::SettingsView::kWidth, isle::SettingsView::kHeight});
         auto page = std::make_unique<isle::SettingsView>();
         m_page = page.get();
         m_page->setState(isle::IslandState());
@@ -284,6 +288,111 @@ TEST_F(SettingsViewTest, EveryGroupFitsItsWindow)
             EXPECT_LE(bottom, tall + 1.0) << one->name() << " in section " << int(section);
         }
     }
+}
+
+// A button's words, read off the label it keeps inside it: the toolkit gives a button no
+// accessor of its own, and the page sets its text through the button.
+std::string wordsOf(ui::View *button)
+{
+    for (ui::View *one : allOf(button)) {
+        if (auto *label = dynamic_cast<ui::Label *>(one))
+            return label->text();
+    }
+    return {};
+}
+
+// The update button is one button doing three jobs, and it is called for the job it is about
+// to do. A page that kept saying "Check for Update" over a package that is sitting in the cache
+// asks the person to look for what has already been found.
+TEST_F(SettingsViewTest, UpdateButtonIsNamedForItsNextStage)
+{
+    m_page->setSection(isle::Section::Updates);
+    m_page->setState(isle::IslandState());
+    m_window.grab(kFrameNs);
+    auto *said = named(m_page, "check");
+    ASSERT_NE(said, nullptr);
+    EXPECT_EQ(wordsOf(said), "Check for Update");
+
+    isle::IslandState state;
+    state.updateAction = "Download 2.1.0";
+    m_page->setState(state);
+    m_window.grab(kFrameNs);
+    EXPECT_EQ(wordsOf(said), "Download 2.1.0");
+    EXPECT_TRUE(said->isEnabled());
+
+    // While a stage runs the button cannot be aimed at again, whatever it is called.
+    state.updateAction = "Installing…";
+    state.checking = true;
+    m_page->setState(state);
+    m_window.grab(kFrameNs);
+    EXPECT_EQ(wordsOf(said), "Installing…");
+    EXPECT_FALSE(said->isEnabled());
+}
+
+// One press, one ask: the page does not know which stage it is starting, only that the button
+// was pressed, so it says so once rather than moving a setting of its own.
+TEST_F(SettingsViewTest, UpdateButtonSaysOnce)
+{
+    m_page->setSection(isle::Section::Updates);
+    m_page->setState(isle::IslandState());
+    m_window.grab(kFrameNs);
+
+    int asked = 0;
+    std::vector<std::pair<std::string, bool>> moved;
+    m_page->onUpdate = [&asked] { ++asked; };
+    m_page->onSwitch = [&moved](std::string name, bool value) {
+        moved.emplace_back(name, value);
+    };
+
+    auto *said = named(m_page, "check");
+    ASSERT_NE(said, nullptr);
+    ui::TestInput::click(m_window, centreInWindow(said));
+    EXPECT_EQ(asked, 1);
+    EXPECT_TRUE(moved.empty());
+}
+
+TEST_F(SettingsViewTest, ThePictureInTheBannerIsALiveFace)
+{
+    // Twelve seconds of the page's own clock, which is three of the design's longest waits: the
+    // pair have to be seen doing something more than once, or the preview is a drawing of a
+    // companion rather than one.
+    int movedFrames = 0;
+    bool shut = false;
+    bool leaned = false;
+    bool bobbed = false;
+    isle::CompanionEyes::Look before = m_page->preview();
+    for (int frame = 0; frame < int(12.0 / kBeat); ++frame) {
+        m_page->advanceEyes(kBeat);
+        const isle::CompanionEyes::Look now = m_page->preview();
+        if (std::abs(now.openness - before.openness) > 0.001
+                || std::abs(now.glance - before.glance) > 0.001
+                || std::abs(now.bob - before.bob) > 0.001)
+            ++movedFrames;
+        shut = shut || now.openness < 0.9;
+        leaned = leaned || std::abs(now.glance) > 0.5;
+        bobbed = bobbed || std::abs(now.bob) > 0.5;
+        before = now;
+    }
+    EXPECT_GE(movedFrames, 6) << "the pair sat still for the whole of twelve seconds";
+    EXPECT_TRUE(shut || leaned || bobbed) << "nothing a painter would notice ever changed";
+}
+
+TEST_F(SettingsViewTest, ThePictureGoesWhenTheCompanionIsSwitchedOff)
+{
+    isle::IslandState off = m_page->state();
+    off.eyes = false;
+    m_page->setState(off);
+    // A couple of seconds on the page's own clock: the pair fade the way the band's do, rather
+    // than being cut off mid-blink.
+    for (int frame = 0; frame < int(2.0 / kBeat); ++frame)
+        m_page->advanceEyes(kBeat);
+    EXPECT_LT(m_page->preview().alpha, 0.01);
+
+    off.eyes = true;
+    m_page->setState(off);
+    for (int frame = 0; frame < int(2.0 / kBeat); ++frame)
+        m_page->advanceEyes(kBeat);
+    EXPECT_GT(m_page->preview().alpha, 0.99);
 }
 
 } // namespace

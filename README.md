@@ -4,7 +4,7 @@
 
 **A dynamic island for the Cutefish desktop.**
 
-![v2.0.0](https://img.shields.io/badge/version-2.0.0-2f6fed?style=flat-square)
+![v2.1.0](https://img.shields.io/badge/version-2.1.0-2f6fed?style=flat-square)
 ![Cutefish OS](https://img.shields.io/badge/Cutefish%20OS-1.0-30d158?style=flat-square)
 ![C++20 · Skia](https://img.shields.io/badge/C%2B%2B20-Skia-0a84ff?style=flat-square)
 ![BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-8e8e93?style=flat-square)
@@ -30,7 +30,8 @@ notch project is in it.
 
 The closed band is the menu bar's own height and carries the clock. While nothing is
 up it wears two white eyes that blink, glance about, go happy under the pointer and
-fall asleep with a floating `z` after five quiet minutes. They yield inside 150 ms of
+fall asleep with a floating `z` after five quiet minutes — and a sleeping pair still stirs every
+quarter-minute, because a companion that never moves is a drawing. They yield inside 150 ms of
 anything else arriving, because a companion is not an interruption.
 
 | A companion that wakes | What it says when you unlock |
@@ -53,10 +54,10 @@ pill that slides to whichever one you are on, the clock and the gear at the righ
 | Files | Calendar | Controls | System |
 | --- | --- | --- | --- |
 | ![Files](docs/screenshots/panel-shelf-files.png) | ![Calendar](docs/screenshots/panel-calendar.png) | ![Controls](docs/screenshots/panel-controls.png) | ![System](docs/screenshots/panel-system.png) |
-| The shelf's other half: what was copied that was a file, with its own thumbnail. | The day, the week, and what is on it when something says there is. | Brightness and volume, and the toggles a session can reach without root. | Three readings the machine will actually give. |
+| The shelf's other half: what was copied that was a file, with its own thumbnail. | The day, the week, and what is on it when something says there is. | Brightness and volume, and the toggles a session can reach without root. | Load, held memory and the rates on the wire, read from the machine itself. |
 
-The eighth page is the island's own summary — what it is, which build, and what is
-currently live on it:
+The eighth page is the island's own summary — what it is, which build, what is currently live on
+it, and the disk reading the System cards have no room for:
 
 ![Overview](docs/screenshots/panel-overview.png)
 
@@ -123,7 +124,7 @@ against another root.
 Or take the published `.deb` from this repository's releases and:
 
 ```sh
-sudo dpkg -i cutefish-isle-notch_2.0.0_amd64.deb
+sudo dpkg -i cutefish-isle-notch_2.1.0_amd64.deb
 ```
 
 What ships, and why each piece is there:
@@ -211,15 +212,33 @@ The island also watches two things it does not serve: MPR2 for what is playing, 
 ## Updates
 
 The settings application says this build's version on its About page and what it
-found under its own button. That is the whole feature: **the island finds an update,
-it never installs one.** It does not replace a running binary, restart itself, or run
-anything it downloaded — the way to take an update is to build or fetch the release
-yourself.
+found under its own button, and it carries an update through from there: **the
+island finds a newer release, brings its package down, and puts it in.** One button
+does the next stage each time you press it — ask, take, install — and it is called
+for whichever of the three it is about to do. Nothing runs on a timer and nothing
+runs you never asked for.
 
 It asks `https://api.github.com/repos/<owner>/<name>/releases/latest` through the
-system's `curl`, as a subprocess, so nothing is linked in for it. That is the only
-network either program uses, and it happens when you press the button. Nothing is
-asked until you name a repository:
+system's `curl`, as a subprocess, so nothing is linked in for it. From that answer
+it takes the release's own `.deb`, preferring the one built for this machine, and
+fetches it with `curl` into `~/.cache/cutefish/isle-notch/`, which is the only file
+the update writes outside that package's own reach. A package already there is put
+where it was put rather than fetched twice.
+
+Installing runs `pkexec /usr/bin/dpkg --install` on that file. `dpkg` rather than
+`apt`, so an update moves the island and nothing else — it will not quietly upgrade
+the desktop around it while you are asking about a notch. `pkexec` asks you for your
+password the way the session asks for anything that needs root. If you refuse, or
+the package does not fit, the page says so and nothing changes.
+
+Once it is in, the page restarts the island: the band on your screen is still the
+build the update replaced, and a newer version nobody can see is not an update. It
+stops the old `isle-notch`, starts the installed one, and restarts its own window so
+the page you are looking at matches the island you now have.
+
+Nothing runs on a timer: every one of those steps follows a press, and the release
+the island found is said back before any of it happens. Nothing is asked until you
+name a repository:
 
 ```sh
 isle-notch-settings        # then name the repository on its Updates page, or:

@@ -38,16 +38,24 @@ void addSettingsColors(ColorMixer &mixer, const Theme &theme)
             dark ? kWhite.withAlpha(0.11) : kWhite.withAlpha(0.86);
     mixer[SettingsColor::BannerEdge] = withAlpha(ColorId::Text, 0.09);
 
-    // The badge is the island's own material in either appearance: a dark plate with a
-    // thin light rim, because that is what the band on the screen is.
-    mixer[SettingsColor::BrandPlate] = kBlack.withAlpha(dark ? 0.55 : 0.82);
-    mixer[SettingsColor::BrandPlateInk] = kWhite.withAlpha(0.94);
-    mixer[SettingsColor::BrandPlateEdge] = kWhite.withAlpha(0.16);
+    // The badge is the island's mark on a plate of its own: a blue-slate square with the band
+    // drawn in the accent, which is what the design sheet carries in either appearance.
+    mixer[SettingsColor::BrandPlate] = dark ? Color::rgb(0x283141) : Color::rgb(0xDCE4F0);
+    mixer[SettingsColor::BrandPlateInk] = Color::rgb(0x5B9BF8);
+    mixer[SettingsColor::BrandPlateEdge] = withAlpha(ColorId::Text, 0.10);
 
     mixer[SettingsColor::ReadingBackground] = withAlpha(ColorId::Text, dark ? 0.08 : 0.05);
 
-    // The same green the island uses for what is on, so the bar and the band agree.
-    mixer[SettingsColor::StatusOn] = Color::rgb(0x30d158);
+    // A stepper is the toolkit's buttons and the number between them on one surface, so the
+    // surface is the buttons' own colour: their plates disappear into it and the three read as
+    // the single control the design draws.
+    mixer[SettingsColor::StepPlate] = ColorId::ButtonBackground;
+    mixer[SettingsColor::StepPlateEdge] = withAlpha(ColorId::Text, dark ? 0.10 : 0.08);
+
+    // The bar's dot is the page's own accent, which is the blue its switches and its badge
+    // wear. The island's status mark stays the green the band uses: this says the application is
+    // talking to an island, not that something on the machine is on.
+    mixer[SettingsColor::StatusOn] = Color::rgb(0x5B9BF8);
     mixer[SettingsColor::StatusIdle] = withAlpha(ColorId::Text, dark ? 0.35 : 0.30);
 
     mixer[SettingsColor::PreviewScreen] = withAlpha(kBlack, dark ? 0.45 : 0.09);

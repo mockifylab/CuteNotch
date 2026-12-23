@@ -47,6 +47,10 @@ public:
     void setYielded(bool yielded);
     // The machine was used — a pointer, a key, a tap. Starts the long way down to sleep.
     void noteActivity();
+    // A blink with a lean the way asked: -1 left, +1 right. Asked when the card opens and
+    // when it has finished closing, so the pair is seen to notice it happening. It outranks
+    // the pointer being near, which is the only way it is ever drawn at all on a hover.
+    void react(int way);
 
     // One frame, in seconds. Says whether anything a painter cares about moved, which is
     // what lets a band nobody is looking at stop drawing itself.
@@ -58,6 +62,17 @@ public:
 private:
     // When the next idle thing is due, and how long the one being done lasts.
     void nextIdle();
+    // What the pair is doing when it is not just sitting there. A blink and a glance are
+    // waited for; a react is asked for, and is the one move the pointer being near does not
+    // cancel, because it is asked for by the pointer.
+    enum Move {
+        Still = 0,
+        Blink,
+        Glance,
+        React,
+        Hop,
+        Sweep,
+    };
 
     bool m_enabled = true;
     bool m_near = false;
@@ -77,7 +92,7 @@ private:
     // How long since the machine was touched, which is the road to sleep.
     double m_sinceUsed = 0.0;
     // What the pair is doing, and which way a glance went.
-    int m_doing = 0; // 0 nothing, 1 blink, 2 glance
+    int m_doing = Still;
     double m_where = 1.0;
     bool m_again = false; // the second blink of a double
     double m_z = 0.0;

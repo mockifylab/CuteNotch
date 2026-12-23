@@ -55,6 +55,15 @@ void CompanionEyes::noteActivity()
     m_sinceUsed = 0.0;
 }
 
+void CompanionEyes::react(int way)
+{
+    if (!m_enabled || m_sleep)
+        return;
+    m_doing = React;
+    m_where = way < 0 ? -1.0 : 1.0;
+    m_at = 0.0;
+}
+
 void CompanionEyes::nextIdle()
 {
     std::uniform_real_distribution<double> wait(companion::kIdleLeast, companion::kIdleMost);
@@ -87,11 +96,22 @@ bool CompanionEyes::advance(double seconds)
     }
 
     if (m_sleep) {
-        // Flat, and the z going up and away on its own clock.
+        // Flat, and the z going up and away on its own clock. A dozing pair still stirs once
+        // around a longer one: the band cannot tell whether anyone is at the keyboard, only
+        // whether the pointer came near it, and a pair that lies perfectly still for the rest
+        // of the session is a drawing of a companion rather than one.
         m_z += seconds;
         if (m_z > companion::kZSeconds)
             m_z = 0.0;
-        m_look.openness = 0.14;
+        m_clock += seconds;
+        if (m_clock > companion::kDozeSeconds)
+            m_clock = 0.0;
+        // The stir is the doze turn's last tenth, in a blink's shape: up to most of an eye and
+        // back down, which is a pair turning in its sleep rather than one that has woken up.
+        const double round = m_clock / companion::kDozeSeconds;
+        const double stir = round > 0.9 ? (round - 0.9) / 0.1 : -1.0;
+        m_look.openness = stir < 0.0 ? 0.14
+                                     : 0.14 + (1.0 - std::abs(2.0 * stir - 1.0)) * 0.66;
         m_look.arched = false;
         m_look.glance = 0.0;
         m_look.bob = 0.0;
@@ -103,7 +123,10 @@ bool CompanionEyes::advance(double seconds)
                 || std::abs(before.zProgress - m_look.zProgress) > 0.001;
     }
     m_look.floating = false;
-    m_look.arched = m_near;
+    // A react outranks the pointer being near. It is the pointer that asked for it, and an
+    // arched pair is drawn as two lids that cannot close, so the blink would never be seen.
+    const bool reacting = m_doing == React;
+    m_look.arched = m_near && !reacting;
 
     // The record's beat, which the pair ride rather than keep time to on their own.
     if (m_playing && !m_near) {
@@ -113,16 +136,35 @@ bool CompanionEyes::advance(double seconds)
         m_look.bob += (0.0 - m_look.bob) * std::min(1.0, seconds * 8.0);
     }
 
-    // The pointer near the band is the pair looking up: no blinking over that, and the
-    // glance is let go of rather than finished.
-    if (m_near) {
+    if (reacting) {
+        // Shut past the quarter mark and open again past the half, with the lean still
+        // running when the lids come up: the pair looks the way the card went rather than
+        // nodding at it.
+        m_at += seconds;
+        const double at = m_at / companion::kReactSeconds;
+        if (at >= 1.0) {
+            m_doing = Still;
+            m_at = 0.0;
+            m_look.openness = 1.0;
+            m_look.glance = 0.0;
+            nextIdle();
+        } else {
+            const double shut = std::min(1.0, at / 0.55);
+            m_look.openness = std::max(companion::kBlinkFloor, std::abs(std::cos(M_PI * shut)));
+            const double lean = at < 0.5 ? outCubic(at / 0.5)
+                                         : 1.0 - outCubic((at - 0.5) / 0.5);
+            m_look.glance = m_where * companion::kGlanceMost * lean;
+        }
+    } else if (m_near) {
+        // The pointer near the band is the pair looking up: no blinking over that, and the
+        // glance is let go of rather than finished.
         m_look.glance += (0.0 - m_look.glance) * std::min(1.0, seconds * 10.0);
         m_look.openness = 1.0;
-        m_doing = 0;
+        m_doing = Still;
         m_at = 0.0;
         nextIdle();
         m_last = seconds;
-    } else if (m_doing == 1) {
+    } else if (m_doing == Blink) {
         // A blink: whole, to the floor, whole again, over the design's 130 ms.
         m_at += seconds;
         const double at = m_at / companion::kBlinkSeconds;
@@ -131,7 +173,7 @@ bool CompanionEyes::advance(double seconds)
                 m_again = false;
                 m_at = 0.0;
             } else {
-                m_doing = 0;
+                m_doing = Still;
                 m_at = 0.0;
                 nextIdle();
             }
@@ -141,7 +183,7 @@ bool CompanionEyes::advance(double seconds)
             // lid off the bottom of the band so a blink is a blink rather than a gap.
             m_look.openness = std::max(companion::kBlinkFloor, std::abs(std::cos(M_PI * at)));
         }
-    } else if (m_doing == 2) {
+    } else if (m_doing == Glance) {
         // A glance: out, held, back. The pair looks at something and then not at it.
         m_at += seconds;
         const double away = companion::kGlanceSeconds;
@@ -153,10 +195,39 @@ bool CompanionEyes::advance(double seconds)
         } else if (m_at <= hold + away) {
             m_look.glance = m_where * companion::kGlanceMost * (1.0 - outCubic((m_at - hold) / away));
         } else {
-            m_doing = 0;
+            m_doing = Still;
             m_at = 0.0;
             m_look.glance = 0.0;
             nextIdle();
+        }
+    } else if (m_doing == Hop) {
+        // Up and back, with the way down the slower half. The pair cannot leave the band, so
+        // the whole of the hop is in where the eyes sit on it.
+        m_at += seconds;
+        const double at = m_at / companion::kHopSeconds;
+        if (at >= 1.0) {
+            m_doing = Still;
+            m_at = 0.0;
+            m_look.bob = 0.0;
+            nextIdle();
+        } else {
+            m_look.bob = -companion::kHopMost * std::sin(M_PI * at) * (1.0 - at * 0.3);
+        }
+    } else if (m_doing == Sweep) {
+        // One way, the other, and back to the middle: the pair looking the band over. It is a
+        // glance that never commits to a side, so it stays inside a glance's own reach.
+        m_at += seconds;
+        const double at = m_at / companion::kSweepSeconds;
+        if (at >= 1.0) {
+            m_doing = Still;
+            m_at = 0.0;
+            m_look.glance = 0.0;
+            nextIdle();
+        } else {
+            // The sine carries it out and back twice; the other one gives the whole thing its
+            // shape, so it starts and ends at the middle rather than mid-look.
+            m_look.glance = m_where * companion::kGlanceMost * std::sin(2.0 * M_PI * at)
+                    * std::sin(M_PI * at);
         }
     } else {
         m_look.openness = 1.0;
@@ -165,12 +236,12 @@ bool CompanionEyes::advance(double seconds)
             std::uniform_int_distribution<int> which(0, 9);
             const int picked = which(m_random);
             m_at = 0.0;
-            if (picked < 6) {
-                m_doing = 1;
-                // Two in a row a fifth of the time: it is the more human of the two.
-                m_again = picked == 5;
-            } else {
-                m_doing = 2;
+            if (picked < 4) {
+                m_doing = Blink;
+                // Two in a row a tenth of the time: it is the more human of the two.
+                m_again = picked == 3;
+            } else if (picked < 6) {
+                m_doing = Glance;
                 std::uniform_real_distribution<double> howFar(companion::kGlanceLeast,
                                                               companion::kGlanceMost);
                 std::uniform_real_distribution<double> side(0.0, 1.0);
@@ -178,6 +249,18 @@ bool CompanionEyes::advance(double seconds)
                 // keeps its size against the eye rather than the screen.
                 m_where = (side(m_random) < 0.5 ? -1.0 : 1.0) * howFar(m_random)
                         / companion::kGlanceMost;
+            } else if (picked == 6 || picked == 9) {
+                m_doing = Hop;
+            } else if (picked == 7) {
+                m_doing = Sweep;
+                std::uniform_real_distribution<double> side(0.0, 1.0);
+                m_where = side(m_random) < 0.5 ? -1.0 : 1.0;
+            } else {
+                // The same lean the band's opening gets, asked for by nobody: the pair
+                // blinking at something it half noticed.
+                m_doing = React;
+                std::uniform_real_distribution<double> side(0.0, 1.0);
+                m_where = side(m_random) < 0.5 ? -1.0 : 1.0;
             }
         }
     }

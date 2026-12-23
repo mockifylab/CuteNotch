@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(isle-notch
-    VERSION 2.0.0
+    VERSION 2.1.0
     DESCRIPTION "A Dynamic Island for Cutefish, after the Isle Notch design"
     LANGUAGES CXX)
 
@@ -29,7 +29,8 @@ add_library(isle-core STATIC
     src/core/clipboard_store.cpp
     src/core/session_watcher.cpp
     src/core/update_checker.cpp
-    src/island/companion_eyes.cpp)
+    src/island/companion_eyes.cpp
+    src/island/companion_ink.cpp)
 target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(isle-core PUBLIC Cutefish::Toolkit)
 # The island says its own version on the settings page and compares it against

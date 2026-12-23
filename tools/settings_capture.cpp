@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/metrics.h"
 #include "core/update_checker.h"
 #include "settings/settings_view.h"
 #include "ui/application.h"
@@ -96,10 +97,15 @@ int main(int argc, char **argv)
             // The colour the compositor's own glass would be over: the page's inks are
             // translucent, and judged against nothing they read as flat grey.
             window.setBackgroundColor(ui::Theme::current().background);
-            window.resize({isle::SettingsView::kWidth, 600});
+            window.resize({isle::SettingsView::kWidth, isle::SettingsView::kHeight});
             auto page = std::make_unique<isle::SettingsView>();
             page->setSection(shot.section);
             page->setState(say(shot));
+            // The pair in the picture come up on a fade of their own, so a frame grabbed the
+            // instant the page was made would catch them at nothing. One fade's worth and they
+            // are whole, and no idle move is due yet, so the pictures say the same face every
+            // time they are made.
+            page->advanceEyes(isle::companion::kYieldSeconds);
             window.setContentView(std::move(page));
             window.show();
             const std::string name = directory + "/" + (dark ? "dark-" : "light-") + shot.name;

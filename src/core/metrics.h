@@ -58,19 +58,36 @@ inline constexpr double kEyeGap = 8;
 // How far an eye is at its flattest, which is a blink's bottom rather than a line.
 inline constexpr double kBlinkFloor = 0.1;
 
-// The idle beat: something happens every four to nine seconds, so the pair is never a
-// still image that happens to be white.
-inline constexpr double kIdleLeast = 4.0;
-inline constexpr double kIdleMost = 9.0;
+// The idle beat: something happens every nine tenths of a second to two and a half, which is
+// often enough that the pair is never a still image and never a flicker either. A band whose
+// pair only moves every nine seconds is a band whose pair nobody ever sees, and one that moves
+// every half second is a pair having a seizure.
+inline constexpr double kIdleLeast = 0.9;
+inline constexpr double kIdleMost = 2.4;
 inline constexpr double kBlinkSeconds = 0.13;
 inline constexpr double kGlanceLeast = 4.0;
 inline constexpr double kGlanceMost = 6.0;
 inline constexpr double kGlanceSeconds = 0.24;
 inline constexpr double kGlanceHold = 1.2;
+// A blink with a lean the way the card went, which is what the band says when it opens and
+// when it has finished closing. Longer than a blink and shorter than a look: it has to be
+// seen against the housing moving, and it has to be over before the pair steps aside.
+inline constexpr double kReactSeconds = 0.44;
+// A hop: the pair springs up the band and back. The height is a little more than the
+// record's beat, so a hop reads as the pair doing something rather than keeping time.
+inline constexpr double kHopSeconds = 0.46;
+inline constexpr double kHopMost = 3.0;
+// A look about: one way, the other, and back to the middle.
+inline constexpr double kSweepSeconds = 1.1;
 // The fade that gets out of the way of a pill or a card, and the same coming back.
 inline constexpr double kYieldSeconds = 0.15;
-// Left alone for this long, the pair lies down until the machine is used again.
+// Left alone for this long, the pair lies down until the machine is used again. The island only
+// feels the pointer that comes near its own band, so this is the longest the pair can go without
+// being told anything, not a reading of whether anyone is at the keyboard.
 inline constexpr double kAfkSeconds = 300.0;
+// A dozing pair still stirs: once around this clock the lids lift and fall, which is what keeps
+// a band that nobody has touched in five minutes a sleeping companion rather than a drawing.
+inline constexpr double kDozeSeconds = 14.0;
 // The z that floats off a sleepy pair, and how long it takes to be gone.
 inline constexpr double kZSeconds = 2.4;
 inline constexpr double kZSize = 9;
@@ -288,6 +305,17 @@ inline constexpr double kTelemetryPad = 16;
 inline constexpr double kSparkBars = 20;
 inline constexpr double kSparkHeight = 34;
 inline constexpr double kMemorySegments = 10;
+// The foot of the page: the two readings the machine has that are not worth a card each — how
+// full its own disk is, and what the chip is running at. A single number does not earn the width
+// of a card, but it does earn a line, and a machine said only through three cards is a machine
+// whose storage nobody can see filling up.
+inline constexpr double kTelemetryStrip = 46;
+// Past this the temperature is said in amber rather than in white: not a fault, but the point
+// where a person would want to know.
+inline constexpr double kThermalWarm = 80.0;
+// Past this share a disk is said in amber, on the foot's rail and on the summary's line alike:
+// the point where free space is worth more attention than the used half.
+inline constexpr double kDiskWarm = 0.9;
 // The two numbers the network line carries, and the marks they ride.
 inline constexpr double kSpeedSize = 15.5;
 inline constexpr double kSpeedSign = 12;

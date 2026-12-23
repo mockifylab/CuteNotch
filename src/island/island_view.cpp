@@ -393,7 +393,11 @@ void IslandView::setTelemetry(const Telemetry &came)
             // page that has to be drawn again.
             && came.muted == m_telemetry.muted && came.nightLight == m_telemetry.nightLight
             && came.nightShift == m_telemetry.nightShift
-            && came.quiet == m_telemetry.quiet && came.hasQuiet == m_telemetry.hasQuiet;
+            && came.quiet == m_telemetry.quiet && came.hasQuiet == m_telemetry.hasQuiet
+            // The foot of the system page reads these, so a disk filling up is a page that has
+            // to be drawn again.
+            && came.diskUsed == m_telemetry.diskUsed && came.diskTotal == m_telemetry.diskTotal
+            && came.thermal == m_telemetry.thermal;
     if (same)
         return;
     m_telemetry = came;
@@ -440,6 +444,10 @@ void IslandView::setNotices(const std::vector<Notice> &came)
     if (same)
         return;
     m_notices = came;
+    // Something arrived from outside, which is the machine being used by somebody even when the
+    // pointer never came near the band: the pair wake for it rather than lying there through a
+    // notification they were asked to show.
+    m_eyes.noteActivity();
     if (showsCard() && m_tab == Tab::Notifications)
         build();
     requestPaint();
@@ -453,6 +461,7 @@ void IslandView::setClips(const std::vector<Clip> &came)
             && (came.empty() || came.front().text == m_clips.front().text))
         return;
     m_clips = came;
+    m_eyes.noteActivity(); // a copy is a hand on the machine
     // A picture the list no longer holds is not coming back, and the shelf only ever
     // shows a handful, so the decoded ones are cut to what is still there.
     std::erase_if(m_thumbs, [&](const auto &one) {
@@ -519,7 +528,10 @@ void IslandView::setNowPlaying(const NowPlaying &media)
     if (same)
         return;
     const bool newTrack = media.title != m_media.title || media.artist != m_media.artist;
+    const bool moved = media.playing != m_media.playing;
     m_media = media;
+    if (newTrack || moved)
+        m_eyes.noteActivity(); // a record started is a hand on the machine
     if (newTrack)
         m_since = 0.0;
     loadCover();
@@ -958,6 +970,14 @@ void IslandView::setEyes(bool on)
     requestPaint();
 }
 
+void IslandView::reactEyes(int way)
+{
+    // Asked of the band, which is the only shape that wears them: a card that is opening has
+    // the pair stepping aside on the same clock, and the lean is what is seen of them going.
+    m_eyes.react(way);
+    requestPaint();
+}
+
 bool IslandView::eyesAwake() const
 {
     // Off, or faded out from under a card that has not gone back yet, and there is
@@ -1002,13 +1022,17 @@ void IslandView::buildBand()
     const double down = m_shape.size.height;
 
     if (m_welcome) {
-        // The welcome goes to the right of the pair, on the band's own line: the pair
-        // holds its place at the left edge so the eyes stay the same two eyes rather
-        // than becoming a dot in the middle of a sentence.
+        // The pair and the word are one thing, and one thing is centred. The band has
+        // stretched sideways to hold the sentence, so the eyes go with it rather than being
+        // left at the edge of the room they were cut from.
         const double pair = 2 * companion::kEyeWidth + companion::kEyeGap;
-        const double at = bar::kWelcomeInset + pair + bar::kWelcomeGap;
-        put("Welcome back", {at, 0, std::max(0.0, across - at - bar::kWelcomeInset), down},
-            bar::kWelcomeWord, 500, companion::kWhite.withAlpha(look.alpha));
+        ui::Label *said = put("Welcome back", {0, 0, across, down}, bar::kWelcomeWord, 500,
+                              companion::kWhite.withAlpha(look.alpha));
+        const double word = said->sizeHint().width + 4;
+        const double held = pair + bar::kWelcomeGap + word;
+        const double from = std::max(bar::kWelcomeInset, (across - held) / 2.0);
+        m_eyesLeft = from;
+        said->setGeometry({from + pair + bar::kWelcomeGap, 0, word, down});
     }
 
     if (look.floating) {
@@ -1032,40 +1056,16 @@ void IslandView::paintEyes(ui::Painter &painter)
     if (look.alpha <= 0.004 || !onBand())
         return;
 
-    const double across = m_shape.size.width;
-    const double down = m_shape.size.height;
-    const double eyeW = companion::kEyeWidth;
-    const double eyeH = companion::kEyeHeight;
-    const double gap = companion::kEyeGap;
-    // The pair is centred in the band all day and moved to its left edge for the welcome,
-    // where the word has the rest of the room.
-    const double pair = 2 * eyeW + gap;
-    const double left = m_welcome ? bar::kWelcomeInset : (across - pair) / 2.0;
-    const double middle = down / 2.0 + look.bob;
-    const ui::Color white = companion::kWhite.withAlpha(look.alpha);
-
-    for (int which = 0; which < 2; ++which) {
-        const double x = left + which * (eyeW + gap) + look.glance;
-        // The welcome is said by a pair that are glad about it, which is the same arch the
-        // pointer gets coming near.
-        const bool arched = look.arched || m_welcome;
-        if (arched) {
-            // ^ ^: an arc over the eye's own box rather than a filled one. The line is
-            // heavier than the hairlines the card is drawn with, because the pair has to
-            // read as a face from across a desk rather than as a mark.
-            const ui::RectF box {x - 1.0, middle - eyeH * 0.42, eyeW + 2.0, eyeH * 0.9};
-            ui::Path arc;
-            // The toolkit's angles run the other way to the screen's, so the arc that
-            // crowns the eye — and not the one that hollows under it — sweeps back.
-            arc.arcTo(box, 180.0, -180.0);
-            painter.strokePath(arc, white, 1.7, ui::LineCap::Round, ui::LineJoin::Round);
-            continue;
-        }
-        const double tall = std::max(1.2, eyeH * look.openness);
-        painter.fillRoundedRect({x, middle - tall / 2.0, eyeW, tall},
-                                std::min(companion::kEyeRadius, tall / 2.0), white,
-                                ui::Corners::Continuous);
-    }
+    const double pair = 2 * companion::kEyeWidth + companion::kEyeGap;
+    // The pair is centred in the band all day, and moved by the welcome's own centring when
+    // the band is holding a word as well — which is where the band's words put them.
+    const double left = m_welcome ? m_eyesLeft : (m_shape.size.width - pair) / 2.0;
+    // The welcome is said by a pair that are glad about it, which is the same arch the
+    // pointer gets coming near.
+    CompanionEyes::Look shown = look;
+    shown.arched = look.arched || m_welcome;
+    paintCompanion(painter, {0, 0, m_shape.size.width, m_shape.size.height}, left, shown, 1.0,
+                   companion::kWhite);
 }
 
 void IslandView::buildMusic()
@@ -1679,40 +1679,64 @@ void IslandView::buildSystem()
             : std::string();
     const double top = buildHeader(std::nullopt, "System", lit.withAlpha(0.75 * came), charge, {},
                                    page, s, came);
-    const double room = std::max(0.0, page.bottom() - top);
+    // The foot takes its room off the cards only when the cards have room to give: three
+    // readings the person is meant to glance at are worth more than two the page squeezed in
+    // under them, so a short card says its disk and its heat nowhere rather than over itself.
+    const bool knowsDisk = m_telemetry.diskTotal > 0;
+    const bool knowsHeat = m_telemetry.thermal >= 0;
     const double gap = card::kTelemetryGap * s;
-    const double wide = std::max(0.0, (page.width - 2 * gap) / 3.0);
     const double pad = card::kTelemetryPad * s;
     const double head = card::kArtistSize * s * 1.4;
+    const double least = head * 3.4;
+    const double bare = std::max(0.0, page.bottom() - top);
+    const double foot = (knowsDisk || knowsHeat) ? card::kTelemetryStrip * s : 0.0;
+    const bool holdsFoot = foot > 0 && bare - foot - gap >= least;
+    const double room = std::max(0.0, bare - (holdsFoot ? foot + gap : 0.0));
+    const double wide = std::max(0.0, (page.width - 2 * gap) / 3.0);
 
-    // One card: its frame, its word, and the room inside it under the word.
-    const auto cardAt = [&](const ui::RectF &box, const char *name) {
+    // One card: its frame, its word, the word said at the far end of the same line, and the
+    // room inside it under them. The tag is where a card's own summary belongs — the share of
+    // memory held, the name of the rate — because the line under the word is the number's, and
+    // a second number in it is the collision the page used to draw.
+    const auto cardAt = [&](const ui::RectF &box, const char *name, const std::string &tag = {}) {
         panel(box, card::kTelemetryRadius * s, lit.withAlpha(card::kRowFill * came),
               lit.withAlpha(0.08 * came), 1.0);
         put(name, {box.x + pad, box.y + pad, box.width - 2 * pad, head}, card::kArtistSize * s, 600,
             lit.withAlpha(0.5 * came));
+        if (!tag.empty()) {
+            ui::Label *said = put(tag, {box.x + pad, box.y + pad, box.width - 2 * pad, head},
+                                  card::kArtistSize * s, 600, lit.withAlpha(0.5 * came), false, true);
+            const double span = said->sizeHint().width;
+            said->setGeometry({box.right() - pad - span, box.y + pad, span, head});
+        }
         return ui::RectF {box.x + pad, box.y + pad + head, std::max(0.0, box.width - 2 * pad),
                           std::max(0.0, box.height - 2 * pad - head)};
     };
 
     // Processor: the gauge is the load, which is the one number worth a shape, and the
     // bars under it are the last half-minute of it — a gauge says where the machine is and
-    // the sparkline says whether it has been there long.
+    // the sparkline says whether it has been there long. The chip's temperature rides the
+    // word when there is no foot to say it on, because heat is the reading a short card would
+    // otherwise drop entirely.
     const ui::RectF cpuBox {page.x, top, wide, room};
-    const ui::RectF cpu = cardAt(cpuBox, "Processor");
-    const double side = std::min(cpu.width * 0.62, cpu.height * 0.66);
+    const std::string heat = knowsHeat ? fmtDouble(m_telemetry.thermal, 0) + "°C" : std::string();
+    const ui::RectF cpu = cardAt(cpuBox, "CPU", holdsFoot ? std::string() : heat);
+    // The rail of bars is the last half-minute, and it is struck first: whatever is left above
+    // it is the dial's, so the two meet at a line rather than at wherever the dial happened to
+    // end once its own share was taken.
+    const double spark = std::min(card::kSparkHeight * s, cpu.height * 0.34);
+    const double side = std::min(cpu.width, std::max(0.0, cpu.height - spark));
     const ui::RectF dial {cpu.x + (cpu.width - side) / 2, cpu.y, side, side};
     const double thick = std::max(3.0, card::kRingStroke * s);
     const double load = std::clamp(m_telemetry.cpu, 0.0, 1.0);
-    ring({dial.x, dial.y + side * 0.1, side, side}, 205.0, -250.0, thick, lit.withAlpha(0.14 * came));
-    ring({dial.x, dial.y + side * 0.1, side, side}, 205.0, -250.0 * load, thick,
-         lit.withAlpha(0.95 * came));
+    ring(dial, 205.0, -250.0, thick, lit.withAlpha(0.14 * came));
+    ring(dial, 205.0, -250.0 * load, thick, lit.withAlpha(0.95 * came));
     put(std::to_string(int(std::lround(load * 100.0))) + "%",
-        {dial.x, dial.y + side * 0.4, side, side * 0.26}, side * 0.24, 700,
+        {dial.x, dial.y + side * 0.37, side, side * 0.26}, side * 0.24, 700,
         lit.withAlpha(0.98 * came), true, true);
     {
         const double bars = std::min(double(m_cpu.size()), card::kSparkBars);
-        const double tall = std::min(card::kSparkHeight * s, cpu.bottom() - dial.bottom());
+        const double tall = std::min(spark, std::max(0.0, cpu.bottom() - dial.bottom()));
         if (bars > 1 && tall > 6) {
             const double step = cpu.width / bars;
             const double rail = std::max(1.4, step * 0.45);
@@ -1728,66 +1752,130 @@ void IslandView::buildSystem()
 
     // Memory: the reading in the machine's own units, and the share of it held as a row of
     // segments rather than a smooth rail — memory is held in blocks, and a rail makes a
-    // single number of it.
-    const ui::RectF mem = cardAt({page.x + wide + gap, top, wide, room}, "Memory");
+    // single number of it. The percent rides the card's word, so the room under it is the
+    // number's and the rail's and nobody is drawn over anybody.
     const double gb = 1024.0 * 1024.0 * 1024.0;
     const bool knows = m_telemetry.memoryUsed > 0 && m_telemetry.memoryTotal > 0;
     const double held = knows ? m_telemetry.memoryUsed / gb : 0;
     const double whole = knows ? m_telemetry.memoryTotal / gb : 0;
-    ui::Label *amount = put(knows ? fmtDouble(held, 1) : "--", {mem.x, mem.y, mem.width, head * 1.9},
-                            head * 1.5, 700, lit.withAlpha(0.97 * came), false, true);
-    const double said = amount->sizeHint().width;
-    if (knows) {
-        ui::Label *of = put("/ " + fmtDouble(whole, 0) + " GB",
-                            {mem.x + said + head * 0.25, mem.y + head * 0.75, mem.width, head},
-                            card::kArtistSize * s, 500, lit.withAlpha(0.42 * came), false, true);
-        of->setGeometry({mem.x + said + head * 0.25, mem.y + head * 0.75,
-                         of->sizeHint().width, head});
-    }
+    const std::string share =
+            knows ? std::to_string(int(std::lround(m_telemetry.memory * 100.0))) + "%" : std::string();
+    const ui::RectF mem = cardAt({page.x + wide + gap, top, wide, room}, "Memory", share);
     {
         const int parts = int(card::kMemorySegments);
-        const double tall = std::max(6.0, card::kScrubberHeight * s * 1.6);
+        const double tall = std::min(std::max(6.0, card::kScrubberHeight * s * 1.6),
+                                     mem.height * 0.24);
         const double railY = mem.bottom() - tall;
         const double step = mem.width / (parts * 2.0 - 1.0);
         const double filled = std::clamp(m_telemetry.memory, 0.0, 1.0) * parts;
         for (int i = 0; i < parts; ++i) {
-            const double share = std::clamp(filled - double(i), 0.0, 1.0);
+            const double part = std::clamp(filled - double(i), 0.0, 1.0);
             const double x = mem.x + double(i) * step * 2;
             panel({x, railY, step, tall}, step / 2, lit.withAlpha(0.13 * came));
-            if (share > 0.02)
-                panel({x, railY, step * share, tall}, step / 2, lit.withAlpha(0.92 * came));
+            if (part > 0.02)
+                panel({x, railY, step * part, tall}, step / 2, lit.withAlpha(0.92 * came));
         }
-        put(knows ? std::to_string(int(std::lround(m_telemetry.memory * 100.0))) + "%" : "",
-            {mem.x, railY - head * 1.2, mem.width, head}, card::kArtistSize * s, 600,
-            lit.withAlpha(0.55 * came), true, true);
+        // The number is as large as the room between the word and the rail lets it be, which is
+        // what keeps a short card legible instead of merely crowded.
+        const double tall2 = std::max(head, railY - mem.y);
+        ui::Label *amount = put(knows ? fmtDouble(held, 1) : "--", {mem.x, mem.y, mem.width, tall2},
+                                std::min(head * 1.5, tall2 * 0.78), 700, lit.withAlpha(0.97 * came),
+                                false, true);
+        const double said = amount->sizeHint().width;
+        if (knows)
+            put("/ " + fmtDouble(whole, 0) + " GB",
+                {mem.x + said + head * 0.25, mem.y + tall2 * 0.45, mem.width - said, head},
+                card::kArtistSize * s, 500, lit.withAlpha(0.42 * came), false, true);
     }
 
-    // Network: what is called, and the two rates the interface is carrying. Both arrows are
-    // drawn rather than typed, because the face the card is set to has no business being
-    // asked for a glyph it may not carry.
-    const ui::RectF net = cardAt({page.x + (wide + gap) * 2, top, wide, room},
-                                 m_telemetry.network.empty() ? "No network"
-                                                             : m_telemetry.network.c_str());
+    // Network: what the card is for at the head of it, and which interface the numbers came
+    // from said at the far end — a rate is worth knowing, but not worth trusting unnamed. Both
+    // arrows are drawn rather than typed, because the face the card is set to has no business
+    // being asked for a glyph it may not carry.
+    const ui::RectF net = cardAt({page.x + (wide + gap) * 2, top, wide, room}, "Network",
+                                 m_telemetry.network);
     const double sign = std::max(11.0, card::kSpeedSign * s);
-    const double pitch = std::min(net.height / 2.0, head * 2.1);
+    // Two lines, each the half it has, and a face no bigger than the line it is set in: the
+    // rates are the page's fastest-changing numbers, and a pair that runs into each other
+    // says nothing about either.
+    const double pitch = std::max(0.0, net.height / 2.0);
+    const double size = std::min(card::kSpeedSize * s * 1.15, pitch * 0.62);
     const std::string down = m_telemetry.network.empty() ? "--" : rateOf(m_telemetry.netDown);
     const std::string up = m_telemetry.network.empty() ? "--" : rateOf(m_telemetry.netUp);
-    const ui::Color dim = lit.withAlpha(0.85 * came);
     for (int i = 0; i < 2; ++i) {
-        const double y = net.y + double(i) * pitch + (pitch - sign) / 2;
-        mark(i == 0 ? Glyph::ArrowDown : Glyph::ArrowUp, {net.x, y, sign, sign}, dim, 1.9);
+        // The two directions in the two signal colours the design already keeps: blue coming
+        // in, amber going out. A pair of white rates is two numbers; a coloured pair is a
+        // direction, which is what the arrows are there to say.
+        const ui::Color signal = (i == 0 ? ink::kAccent : ink::kOrange).withAlpha(0.95 * came);
+        const double line = net.y + double(i) * pitch;
+        const double at = line + (pitch - sign) / 2;
+        mark(i == 0 ? Glyph::ArrowDown : Glyph::ArrowUp, {net.x, at, sign, sign}, signal, 1.9);
+        const double word = card::kArtistSize * s * 1.5;
         ui::Label *rate = put(i == 0 ? down : up,
-                              {net.x + sign + card::kPillIconGap * s, net.y + double(i) * pitch,
-                               net.width - sign, pitch},
-                              card::kSpeedSize * s * 1.15, 600, dim, false, true);
-        rate->setGeometry({net.x + sign + card::kPillIconGap * s, net.y + double(i) * pitch
-                                   + (pitch - rate->sizeHint().height) / 2,
-                           rate->sizeHint().width, rate->sizeHint().height});
-        put(i == 0 ? "in" : "out",
-            {net.right() - card::kArtistSize * s * 2.4, net.y + double(i) * pitch
-                     + (pitch - head) / 2,
-             card::kArtistSize * s * 2.4, head}, card::kArtistSize * s * 0.9, 500,
-            lit.withAlpha(0.32 * came), true);
+                              {net.x + sign + card::kPillIconGap * s, line,
+                               std::max(0.0, net.width - sign - card::kPillIconGap * s - word),
+                               pitch},
+                              size, 600, signal, false, true);
+        rate->setGeometry({net.x + sign + card::kPillIconGap * s,
+                           line + (pitch - rate->sizeHint().height) / 2, rate->sizeHint().width,
+                           rate->sizeHint().height});
+        put(i == 0 ? "in" : "out", {net.right() - word, line, word, pitch},
+            card::kArtistSize * s * 0.9, 500, lit.withAlpha(0.32 * came), true);
+    }
+
+    // The foot: what the machine holds on its own disk, and how warm its processor is. Both are
+    // said in the machine's units rather than as a bare percent, because a percent of a disk
+    // nobody has named is the riddle the memory card above was written to avoid.
+    if (holdsFoot) {
+        const double at = page.bottom() - foot;
+        panel({page.x, at, page.width, foot}, card::kTelemetryRadius * s,
+              lit.withAlpha(card::kRowFill * came), lit.withAlpha(0.08 * came), 1.0);
+        const double word = card::kArtistSize * s;
+        double x = page.x + pad;
+        // Words laid end to end, each taking the width it is drawn with rather than a field's
+        // worth of it, so the line reads as one sentence.
+        const auto say = [&](const std::string &text, double size, int weight, ui::Color colour) {
+            ui::Label *one = put(text, {x, at, word * 14, foot}, size, weight, colour, false, true);
+            const double span = one->sizeHint().width;
+            one->setGeometry({x, at, span, foot});
+            x += span + word * 0.45;
+            return one;
+        };
+        say("Storage", word * 0.92, 600, lit.withAlpha(0.5 * came));
+        say(knowsDisk ? fmtDouble(m_telemetry.diskUsed / gb, 0) + " / "
+                            + fmtDouble(m_telemetry.diskTotal / gb, 0) + " GB"
+                      : "not readable",
+            word * 1.1, 700, lit.withAlpha(0.95 * came));
+        // The chip's temperature, at the far end and in amber past the point where a person would
+        // rather be told than shown. A machine with no sensor the island trusts says so. It is
+        // struck before the disk rail, because the rail is the one thing on the line that can be
+        // shortened without losing a reading.
+        const bool warm = knowsHeat && m_telemetry.thermal >= card::kThermalWarm;
+        const ui::Color hot = warm ? ink::kOrange : ui::Color {255, 255, 255, 255};
+        ui::Label *deg = put(knowsHeat ? fmtDouble(m_telemetry.thermal, 0) + "°C" : "no sensor",
+                             {page.right() - pad - word * 8, at, word * 8, foot}, word * 1.1, 700,
+                             hot.withAlpha(hot.a / 255.0 * 0.95 * came), true, true);
+        const double degWide = deg->sizeHint().width;
+        deg->setGeometry({page.right() - pad - degWide, at, degWide, foot});
+        ui::Label *named = put("Thermal", {page.x, at, word * 8, foot}, word * 0.92, 600,
+                               lit.withAlpha(0.5 * came), false, true);
+        const double namedWide = named->sizeHint().width;
+        named->setGeometry({deg->geometry().x - word * 0.45 - namedWide, at, namedWide, foot});
+        const double held = named->geometry().x - word * 0.6;
+        if (knowsDisk) {
+            // The share, drawn rather than repeated: the rail and the number above it are the
+            // one reading, and a disk nearly full is the kind of thing a bar says first.
+            const double share = std::clamp(m_telemetry.diskUsed / m_telemetry.diskTotal, 0.0, 1.0);
+            const double railH = std::max(3.0, 4.0 * s);
+            const double railW = std::clamp(held - x, 0.0, std::max(0.0, page.width * 0.13));
+            const double railY = at + (foot - railH) / 2.0;
+            if (railW > 8.0) {
+                panel({x, railY, railW, railH}, railH / 2, lit.withAlpha(0.13 * came));
+                const ui::Color full = share >= 0.9 ? ink::kOrange : ui::Color {255, 255, 255, 255};
+                panel({x, railY, railW * share, railH}, railH / 2,
+                      full.withAlpha(full.a / 255.0 * 0.9 * came));
+            }
+        }
     }
 }
 
@@ -1919,6 +2007,15 @@ void IslandView::buildOverview()
              m_features.placed},
             {"Live modules", std::to_string(int(m_shown.size())) + " pages on the strip",
              !m_shown.empty()},
+            // The one machine reading the System page has no room for at the widths the island
+            // opens at, said here rather than nowhere: what is on the disk, in its own units.
+            {"Disk", m_telemetry.diskTotal > 0
+                             ? fmtDouble(m_telemetry.diskUsed / (1024.0 * 1024.0 * 1024.0), 0)
+                                       + " / " + fmtDouble(m_telemetry.diskTotal / (1024.0 * 1024.0 * 1024.0), 0)
+                                       + " GB"
+                             : "not readable",
+             m_telemetry.diskTotal <= 0
+                     || m_telemetry.diskUsed / m_telemetry.diskTotal < card::kDiskWarm},
     };
     const double room = std::max(0.0, right.bottom() - (right.y + heading));
     const double pitch = std::min(card::kStatusRow * s, room / double(lines.size()));

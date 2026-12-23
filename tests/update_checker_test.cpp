@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "core/update_checker.h"
 
@@ -62,6 +63,77 @@ TEST(ParseRelease, ReadsNothingFromAnAnswerThatIsNotARelease)
     EXPECT_EQ(UpdateChecker::parseRelease("{}").tag, "");
     EXPECT_EQ(UpdateChecker::parseRelease(R"({"message":"Not Found"})").tag, "");
     EXPECT_EQ(UpdateChecker::parseRelease("").url, "");
+}
+
+TEST(ParseRelease, TakesThePackageTheReleaseCarries)
+{
+    const auto found = UpdateChecker::parseRelease(R"({
+        "tag_name": "v0.2.0",
+        "html_url": "https://github.com/a/b/releases/tag/v0.2.0",
+        "assets": [
+            {"name": "SHA256SUMS", "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/SHA256SUMS"},
+            {"name": "cutefish-isle-notch_0.2.0_amd64.deb", "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/cutefish-isle-notch_0.2.0_amd64.deb"},
+            {"name": "cutefish-isle-notch_0.2.0_arm64.deb", "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/cutefish-isle-notch_0.2.0_arm64.deb"}
+        ]
+    })");
+    // The machine's own architecture, not whichever asset was published first.
+    EXPECT_EQ(found.asset,
+              "https://github.com/a/b/releases/download/v0.2.0/cutefish-isle-notch_0.2.0_amd64.deb");
+}
+
+TEST(ParseRelease, TakesASinglePackageWhateverItIsCalled)
+{
+    const auto found = UpdateChecker::parseRelease(R"({
+        "tag_name": "v0.2.0",
+        "assets": [{"name": "island.deb", "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/island.deb"}]
+    })");
+    EXPECT_EQ(found.asset, "https://github.com/a/b/releases/download/v0.2.0/island.deb");
+}
+
+TEST(ParseRelease, SaysThereIsNothingToTake)
+{
+    // A release with notes and sources but no built package: the island can still say the
+    // newer version exists, but there is no update it could perform.
+    const auto found = UpdateChecker::parseRelease(R"({
+        "tag_name": "v0.2.0",
+        "assets": [{"name": "source.tar.gz", "browser_download_url": "https://github.com/a/b/archive/v0.2.0.tar.gz"}]
+    })");
+    EXPECT_EQ(found.tag, "v0.2.0");
+    EXPECT_EQ(found.asset, "");
+}
+
+TEST(PackageName, OnlyWritesDownAPlainPackage)
+{
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/b/releases/download/v1/island_amd64.deb"),
+              "island_amd64.deb");
+    // A query or a fragment is not part of the name, and an address with no name in it is
+    // nothing the island will make a path from.
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/island.deb?token=abc"), "island.deb");
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/island.deb#sha"), "island.deb");
+    EXPECT_EQ(UpdateChecker::packageName("island.deb"), "");
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/island.tar.gz"), "");
+    // The name that would escape the cache, which is why the address is read rather than asked.
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/..%2F..%2Fevil.deb"), "");
+    EXPECT_EQ(UpdateChecker::packageName("https://host/a/../../etc/passwd"), "");
+    EXPECT_EQ(UpdateChecker::packageName(""), "");
+}
+
+TEST(Stages, RefuseWithoutSomethingToActOn)
+{
+    // Nothing has been asked, so there is no package to fetch and no file to install. The
+    // answer is said through onReport rather than only through the return value, because it is
+    // the answer the page draws.
+    UpdateChecker checker;
+    std::vector<UpdateChecker::Phase> said;
+    checker.onReport = [&said](const UpdateChecker::Report &report) {
+        said.push_back(report.phase);
+    };
+    EXPECT_FALSE(checker.download());
+    EXPECT_FALSE(checker.install());
+    ASSERT_EQ(said.size(), 2u);
+    EXPECT_EQ(said[0], UpdateChecker::Phase::Failed);
+    EXPECT_EQ(said[1], UpdateChecker::Phase::Failed);
+    EXPECT_FALSE(checker.isBusy());
 }
 
 TEST(Asking, NamesTheInterfaceRatherThanThePage)

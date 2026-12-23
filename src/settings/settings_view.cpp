@@ -3,6 +3,7 @@
 #include "settings/settings_view.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -10,6 +11,7 @@
 #include "core/metrics.h"
 #include "core/notch_config.h"
 #include "core/update_checker.h"
+#include "island/companion_ink.h"
 #include "island/island_glyphs.h"
 #include "settings/settings_colors.h"
 #include "ui/button.h"
@@ -18,11 +20,13 @@
 #include "ui/label.h"
 #include "ui/painter.h"
 #include "ui/path.h"
+#include "ui/popup_glass.h"
 #include "ui/segmented_control.h"
 #include "ui/slider.h"
 #include "ui/switch.h"
 #include "ui/text_field.h"
 #include "ui/theme.h"
+#include "ui/window.h"
 #include "ui/window_header.h"
 
 namespace cutefish::isle {
@@ -32,29 +36,60 @@ namespace {
 // The switcher's four buttons, in the order it shows them.
 const char *const kTabs[] = {"Island", "Modules", "Updates", "About"};
 
-constexpr double kRowWithNote = 50;
-constexpr double kRowPlain = 40;
-constexpr double kTitleSize = 21;
-constexpr double kWordsSize = 13;
-constexpr double kNoteSize = 11.5;
+// Every measure here is the design sheet's own, taken off it at its own size: the page is
+// drawn at the sheet's 960 pixels wide, so a row the sheet says is 68 tall is 68 tall here.
+constexpr double kRowWithNote = 74;
+constexpr double kRowPlain = 68;
+// The banner's headline, the cards' names, and a row's own words: three sizes, at the weights
+// that make the three read as a heading, a label and a note rather than as one page of text.
+constexpr double kTitleSize = 22;
+constexpr double kHeadingSize = 15;
+constexpr double kRowTitleSize = 16;
+constexpr double kWordsSize = 14;
+constexpr double kNoteSize = 13.5;
 // The bar's badge, and the height of the pills its words sit in.
-constexpr double kBadgeSize = 30;
-constexpr double kPillHeight = 22;
+constexpr double kBadgeSize = 40;
+constexpr double kBadgeTop = 48;
+constexpr double kPillHeight = 29;
 // Only a fallback: the header says how wide its buttons are once it has been laid out.
 constexpr double kButtonsRoom = 96;
-constexpr double kBannerPad = 22;
+constexpr double kBannerPad = 23;
+// Where the switcher sits, and how tall it is: the sheet puts its track at a fixed distance
+// from the left edge rather than centring it, because the brand block to its left and the
+// island's state to its right are of different widths.
+constexpr double kTabsLeft = 270;
+constexpr double kTabsWidth = 420;
+// The switcher's own measure: its height, the mark each of its four doors is drawn with, the
+// room the mark keeps from its word, and how far its plate stands in from the track.
+constexpr double kTabHeight = 40;
+constexpr double kTabMark = 18;
+constexpr double kTabMarkGap = 10;
+constexpr double kTabInner = 12;
 // The banner's picture of the screen, and how much larger than the screen's own line it is
-// drawn, since a band 28 pixels tall says nothing about the corner it is cut with. The scale
-// keeps the band a part of the screen it is cut into rather than the whole of it.
-constexpr double kPreviewWidth = 296;
-constexpr double kPreviewHeight = 92;
-constexpr double kPreviewScale = 1.35;
-// The room a card keeps inside its own edges, and under its heading.
-constexpr double kCardPad = 16;
-// What the pair of buttons and the number between them take, which is what the row keeps
-// clear of its words.
-constexpr double kStepButton = 26;
-constexpr double kStepGap = 7;
+// drawn, since a band 28 pixels tall says nothing about the corner it is cut with. It is wider
+// and taller than the room the banner has left for it and runs off its right and bottom edges,
+// clipped by the card, which is what says it is a window onto the top of a screen rather than a
+// plate drawn down to fit.
+constexpr double kPreviewWidth = 316;
+constexpr double kPreviewHeight = 200;
+constexpr double kPreviewScale = 1.14;
+constexpr double kPreviewLeft = 594;
+constexpr double kPreviewTop = 39;
+// The picture's own clock, in seconds a tick. The band moves on the same beat, so the pair in
+// the banner blink at the same rate as the ones on the top edge, and a captured page can be
+// wound forward by the same amount.
+constexpr double kPreviewBeat = 0.033;
+// The room a card keeps inside its own edges, and above its name.
+constexpr double kCardPad = 22;
+constexpr double kCardTopPad = 20;
+constexpr double kHeadingRoom = 16;
+// The room a card keeps below its last row.
+constexpr double kCardBottomPad = 16;
+// A stepper's own plate: the width of the two ends the number is held between, and the height
+// of the plate itself, which is what the row keeps clear of its words.
+constexpr double kPillRadius = 10;
+constexpr double kStepButton = 40;
+constexpr double kStepHeight = 30;
 
 // The colour a name stands for in the session's appearance. Said `shade` rather than
 // `ink` because the island's own palette of fixed colours is called `ink`.
@@ -80,21 +115,28 @@ SettingsView::SettingsView()
 {
     setName("settings");
 
-    // The window's own buttons, with the page's glass running under them.
+    // The window's own buttons, with the page's glass running under them. The bar is tall
+    // enough for the brand to sit under them rather than beside them, which is how the design
+    // arranges it, so the buttons keep a margin of their own at the top.
     m_bar = addChild<ui::WindowHeader>(kHeaderHeight);
     m_bar->setContentUnderButtons(true);
+    // The sheet's own traffic lights: 14 across, 15 in from either edge, which is what leaves
+    // the brand's badge room to begin under them rather than beside them.
+    m_bar->setButtonMargin(15);
+    m_bar->setButtonSize(14);
 
-    // The bar's parts, left to right: what the application is and which build of it this
+    // The bar's parts, left to right: what the application is over which build of it this
     // is, the switcher between the groups, and whether an island is answering.
-    m_brand = putText("CuteNotch", 13.5, 650, ui::ColorId::Text);
+    m_brand = putText("CuteNotch", kTitleSize, 700, ui::ColorId::Text);
     m_version = putText(kVersion, 11, 500, ui::ColorId::DisabledText);
-    m_status = putText("Active", 11.5, 500, ui::ColorId::Text);
+    m_status = putText("Active", 15, 500, ui::ColorId::Text);
 
     m_tabs = addChild<ui::SegmentedControl>(
             std::vector<std::string> {kTabs[0], kTabs[1], kTabs[2], kTabs[3]});
     m_tabs->setName("sections");
-    m_tabs->setContentHeight(24);
-    m_tabs->setFontSize(12);
+    m_tabs->setContentHeight(kTabHeight - 16);
+    m_tabs->setFontSize(15);
+    m_tabs->setPlateInset(kTabInner);
     m_tabs->setTrackColor(ui::withAlpha(ui::ColorId::Text, 0.06));
     m_tabs->onCurrentChanged = [this](int index) {
         setSection(static_cast<Section>(std::clamp(index, 0, int(kSectionCount) - 1)));
@@ -105,6 +147,21 @@ SettingsView::SettingsView()
     buildUpdates();
     buildAbout();
     sync();
+
+    // The pair in the banner's picture move on a clock of the page's own, so a preview is the
+    // island's companion rather than a drawing of one. Nothing is repainted on a tick that
+    // moved nothing.
+    m_beat.onTimeout = [this] { advanceEyes(kPreviewBeat); };
+    m_beat.start(std::chrono::milliseconds(int(kPreviewBeat * 1000 + 0.5)));
+}
+
+void SettingsView::advanceEyes(double seconds)
+{
+    // The page is only open while somebody is looking at it, so the picture is not allowed to
+    // lie down the way the band does when the machine is left alone.
+    m_preview.noteActivity();
+    if (m_preview.advance(seconds))
+        requestPaint();
 }
 
 ui::Label *SettingsView::putText(const std::string &text, double size, int weight,
@@ -127,7 +184,9 @@ size_t SettingsView::addCard(Section section, int column, const std::string &hea
     Card card;
     card.section = section;
     card.column = column;
-    card.heading = putText(heading, 12, 650, ui::ColorId::Text);
+    // The card's name is said quietly: in the design it is the same grey as a row's own note,
+    // and it is the rows that carry the weight.
+    card.heading = putText(heading, kHeadingSize, 600, ui::ColorId::DisabledText);
     m_cards.push_back(std::move(card));
     return m_cards.size() - 1;
 }
@@ -144,7 +203,7 @@ SettingsView::Row &SettingsView::addRow(size_t card, const std::string &name,
     Row row;
     row.card = card;
     row.name = name;
-    row.title = putText(title, kWordsSize + 0.5, 500, ui::ColorId::Text);
+    row.title = putText(title, kRowTitleSize, 500, ui::ColorId::Text);
     if (!note.empty())
         row.footnote = putText(note, kNoteSize, 400, ui::ColorId::DisabledText, true);
     m_rows.push_back(std::move(row));
@@ -293,15 +352,17 @@ void SettingsView::buildUpdates()
             onText("updateRepo", field->text());
     };
     setCaption(m_where, "Where the island's published releases are, as owner/name. The island "
-                        "only ever asks that repository what its latest is; it downloads nothing "
-                        "and installs nothing.");
+                        "asks that repository what its latest is, brings the package that "
+                        "release carries down into its own corner of the cache, and hands it to "
+                        "the system's installer, which asks before it writes. Nothing happens "
+                        "that this page was not pressed to do.");
 
     m_answer = addCard(Section::Updates, 1, "The last answer");
     m_check = addChild<ui::Button>("Check for Update");
     m_check->setName("check");
     m_check->onClicked = [this] {
-        if (onCheckUpdates)
-            onCheckUpdates();
+        if (onUpdate)
+            onUpdate();
     };
     m_updateLine = putText("", kWordsSize, 400, ui::ColorId::DisabledText, true);
     m_updateLine->setName("update-line");
@@ -360,6 +421,9 @@ void SettingsView::sync()
     const IslandState &state = m_state;
     m_version->setText(state.version);
     m_status->setText(state.serving ? "Active" : "Not running");
+    // The picture wears the companion the band wears, so switching it off on the row sends the
+    // pair in the banner away too rather than leaving a face the island no longer has.
+    m_preview.setEnabled(state.eyes);
 
     for (Row &row : m_rows) {
         if (row.name == "enabled" && row.toggle)
@@ -417,7 +481,10 @@ void SettingsView::sync()
 
     const bool updates = m_section == Section::Updates;
     if (m_check) {
-        m_check->setText(state.checking ? "Checking…" : "Check for Update");
+        // A stage that is running has its own words already, and cannot be asked again; a
+        // stage that is not is named by whatever the island last found, which is the ask
+        // until something newer turns up.
+        m_check->setText(state.updateAction.empty() ? "Check for Update" : state.updateAction);
         m_check->setEnabled(!state.checking);
         m_check->setVisible(updates);
     }
@@ -461,6 +528,36 @@ void SettingsView::sync()
 void SettingsView::layout()
 {
     place();
+    frost();
+}
+
+void SettingsView::frost()
+{
+    ui::Window *owner = window();
+    if (!owner)
+        return;
+
+    const ui::RectF bounds {0, 0, geometry().width, geometry().height};
+    const bool dark = ui::Theme::current().darkMode;
+    if (m_frosted && m_frost == bounds && m_frostDark == dark)
+        return;
+    if (!owner->backgroundGlassAvailable()) {
+        // This compositor draws no blur, so the page's own inks carry all the contrast there is
+        // and the words are antialiased the way text over a solid window is.
+        owner->setTranslucentSubpixelText(true);
+        return;
+    }
+
+    // The toolkit's popup material, with the tint raised: a menu is a line or two long and can
+    // afford to let the desktop show through it, and a pageful of rows cannot.
+    ui::GlassMaterial glass = ui::popupGlass(dark);
+    glass.tintAlpha = dark ? 0.78 : 0.86;
+    owner->setTranslucentSubpixelText(false);
+    owner->setBackgroundBlur(bounds, ui::Theme::current().windowRadius);
+    owner->setBackgroundGlass(glass);
+    m_frost = bounds;
+    m_frostDark = dark;
+    m_frosted = true;
 }
 
 void SettingsView::place()
@@ -471,71 +568,63 @@ void SettingsView::place()
     // pass has nothing to go on but the room they need in any appearance.
     const double lead = std::max(kButtonsRoom, m_bar->leadingInset() + 6.0);
 
-    // The bar: badge, name, its build, then the switcher in what is left of the middle, and
-    // the island's own state at the far end. The window's buttons are drawn over the page, so
-    // the bar's own parts start clear of them.
-    m_badge = {lead, (kHeaderHeight - kBadgeSize) / 2.0, kBadgeSize, kBadgeSize};
-    const double named = m_badge.right() + 10;
-    // The name takes its own width and no more, so the build's pill sits beside it rather
-    // than a field's worth away.
+    // The bar's row: the badge, the name with its build under it, the switcher a fixed way in
+    // from the left, and the island's own state at the far end. The window's buttons are above
+    // this row rather than in it, which is what the design does and why the bar is as tall as it
+    // is, and the name is held to the badge's own height so a longer brand cannot run into the
+    // switcher.
+    m_badge = {kMargin, kBadgeTop, kBadgeSize, kBadgeSize};
+    const double named = std::max(lead, m_badge.right() + 11);
     const double brandWidth = std::max(60.0, m_brand->sizeHint().width);
-    m_brand->setGeometry({named, 0, brandWidth, kHeaderHeight});
+    m_brand->setGeometry({named, kBadgeTop + 2, brandWidth, 22});
+    // The build is said under the name, not beside it: a number in a pill next to the title
+    // reads as part of the title, and here it is a footnote to it.
     const double versionWidth = m_version->sizeHint().width + 18;
-    m_versionPill = {named + brandWidth + 10, (kHeaderHeight - kPillHeight) / 2.0, versionWidth,
-                     kPillHeight};
-    m_version->setGeometry({m_versionPill.x + 9, m_versionPill.y, m_versionPill.width - 18,
-                            m_versionPill.height});
+    m_versionPill = {named, kBadgeTop + 26, versionWidth, 15};
+    m_version->setGeometry({m_versionPill.x + 9, m_versionPill.y - 2, m_versionPill.width - 18,
+                            m_versionPill.height + 4});
+
+    // The switcher sits where the sheet puts it, and the state pill keeps the page's own margin
+    // at its right hand end while sharing the switcher's middle line.
+    const double tabsX = std::max(named + versionWidth + 22, kTabsLeft);
+    const double tabsY = kBadgeTop + (kBadgeSize - kTabHeight) / 2.0 + 7;
+    m_tabs->setGeometry({tabsX, tabsY, kTabsWidth, kTabHeight});
+    // Where the marks go: the control divides its own width between its buttons, so the four
+    // boxes follow from this one, and the mark is drawn at the word's left.
+    m_tabsBox = {tabsX, tabsY, kTabsWidth, kTabHeight};
 
     // The dot has its own room at the pill's left end, so the words never stand on it.
-    constexpr double kDotRoom = 9 + 7 + 9;
-    const double statusWidth = kDotRoom + m_status->sizeHint().width + 11;
-    m_statusPill = {wide - kMargin - statusWidth, (kHeaderHeight - kPillHeight) / 2.0, statusWidth,
-                    kPillHeight};
-    m_status->setGeometry({m_statusPill.x + kDotRoom, m_statusPill.y, statusWidth - kDotRoom - 11,
+    constexpr double kDot = 9;
+    constexpr double kDotRoom = 12 + kDot + 9;
+    const double statusWidth = kDotRoom + m_status->sizeHint().width + 13;
+    m_statusPill = {wide - kMargin - statusWidth, tabsY + (kTabHeight - kPillHeight) / 2.0,
+                    statusWidth, kPillHeight};
+    m_status->setGeometry({m_statusPill.x + kDotRoom, m_statusPill.y, statusWidth - kDotRoom - 13,
                            m_statusPill.height});
 
-    // The switcher's own width, which is the widest button times how many there are: the
-    // toolkit shares the width it is given equally, so a control sized to the sum of the
-    // words it says would elide every button but the longest. Each button keeps a little room
-    // past its own word, so the plate reads as a plate rather than as an underline.
-    constexpr double kTabSlack = 14;
-    ui::SizeF tabs = m_tabs->sizeHint();
-    double widest = 0;
-    double summed = 0;
-    for (size_t index = 0; index < m_tabs->count(); ++index) {
-        const double one = m_tabs->implicitItemWidth(index);
-        widest = std::max(widest, one);
-        summed += one;
-    }
-    tabs.width += (widest + kTabSlack) * double(m_tabs->count()) - summed;
-    const double centre = (wide - tabs.width) / 2.0;
-    const double least = m_versionPill.right() + 22;
-    const double most = m_statusPill.x - tabs.width - 22;
-    m_tabs->setGeometry({std::clamp(centre, least, std::max(least, most)),
-                         (kHeaderHeight - tabs.height) / 2.0, tabs.width, tabs.height});
-
     // The banner across the top of the group: its words on the left, and the island drawn
-    // from the same state on the right.
+    // from the same state on the right, running off the card's edge.
     const double contentW = std::max(0.0, wide - 2 * kMargin);
-    const ui::RectF banner {kMargin, kHeaderHeight + 18, contentW, kBannerHeight};
+    const ui::RectF banner {kMargin, kHeaderHeight, contentW, kBannerHeight};
     m_banner[size_t(m_section)] = banner;
     Banner &shown = m_banners[size_t(m_section)];
-    const double said = banner.width - 2 * kBannerPad - kPreviewWidth - 22;
-    shown.title->setGeometry({banner.x + kBannerPad, banner.y + 22, said, 26});
-    shown.note->setGeometry({banner.x + kBannerPad, banner.y + 52, said, 46});
+    // The headline over its two lines, with the picture taking the rest of the card.
+    constexpr double kBannerWords = 300;
+    shown.title->setGeometry({banner.x + kBannerPad, banner.y + 43, kBannerWords, 24});
+    shown.note->setGeometry({banner.x + kBannerPad, banner.y + 72, kBannerWords, 52});
 
     // Two columns of cards under the banner, each filling downwards on its own.
     const double columnW = (contentW - kCardGap) / 2.0;
     for (int column = 0; column < 2; ++column) {
-        double top = banner.bottom() + kCardGap;
+        double top = banner.bottom() + kCardGap + 2;
         for (size_t index = 0; index < m_cards.size(); ++index) {
             Card &card = m_cards[index];
             if (card.section != m_section || card.column != column)
                 continue;
             card.box = {kMargin + column * (columnW + kCardGap), top, columnW, 0};
-            card.heading->setGeometry({card.box.x + kCardPad, card.box.y + 14,
-                                       card.box.width - 2 * kCardPad, 16});
-            double axis = card.box.y + 14 + 16 + 10;
+            card.heading->setGeometry({card.box.x + kCardPad, card.box.y + kCardTopPad,
+                                       card.box.width - 2 * kCardPad, kHeadingRoom});
+            double axis = card.box.y + kCardTopPad + kHeadingRoom + 1;
 
             for (Row &row : m_rows) {
                 if (row.card != index || m_cards[row.card].section != m_section)
@@ -546,13 +635,13 @@ void SettingsView::place()
                 placeControl(row, card.box.width - 2 * kCardPad);
             }
 
-            card.box.height = axis - card.box.y + 14;
+            card.box.height = axis - card.box.y + kCardBottomPad;
             // The card's own words are said under it, not in it: the box ends where its rows
             // do, and the next card in the column starts clear of what has been said.
             double below = card.box.bottom();
             if (card.caption)
                 below += 10 + card.caption->sizeHint().height;
-            top = below + kCardGap;
+            top = below + kCardGap + 2;
         }
     }
 
@@ -594,6 +683,9 @@ void SettingsView::place()
 void SettingsView::placeControl(Row &row, double inside)
 {
     // What the control at the row's right hand end takes, and the words left beside it.
+    // A number — whether a pair of buttons moves it or nobody does — is always said in one
+    // plate, which is what makes a read-out and a stepper belong to the same page.
+    row.pill = {};
     double right = 0;
     if (row.toggle)
         right = row.toggle->sizeHint().width;
@@ -601,17 +693,19 @@ void SettingsView::placeControl(Row &row, double inside)
         right = 150 + 8 + 58;
     else if (row.field)
         right = std::min(230.0, inside * 0.5);
-    else if (row.less)
-        right = row.reading ? 2 * (kStepButton + kStepGap) + readingWidth(row.reading) + 18 : 0;
+    else if (row.less && row.reading)
+        right = 2 * kStepButton + std::max(44.0, readingWidth(row.reading));
     else if (row.reading)
-        right = readingWidth(row.reading) + 18;
+        right = std::max(64.0, readingWidth(row.reading) + 24);
 
     const double words = std::max(60.0, inside - right - 14);
-    const double titleTop = row.footnote ? row.box.y + 9 : row.box.y;
-    const double titleHeight = row.footnote ? 18 : row.box.height;
+    // The title sits above the row's middle and its note below, so the pair reads as one block
+    // rather than as two labels sharing a line.
+    const double titleTop = row.footnote ? row.box.y + 16 : row.box.y;
+    const double titleHeight = row.footnote ? 24 : row.box.height;
     row.title->setGeometry({row.box.x + kCardPad, titleTop, words, titleHeight});
     if (row.footnote)
-        row.footnote->setGeometry({row.box.x + kCardPad, row.box.y + 27, words, 16});
+        row.footnote->setGeometry({row.box.x + kCardPad, row.box.y + 42, words, 20});
 
     const double edge = row.box.right() - kCardPad;
     if (row.toggle) {
@@ -629,60 +723,85 @@ void SettingsView::placeControl(Row &row, double inside)
         row.field->setGeometry({edge - hint.width, row.box.y + (row.box.height - hint.height) / 2.0,
                                 hint.width, hint.height});
     } else if (row.less && row.more && row.reading) {
-        // Less, the number, more: the way the pair reads left to right, with the number
-        // centred between them rather than squeezed to one side.
-        const double tall = std::max(24.0, row.less->sizeHint().height);
-        const double y = row.box.y + (row.box.height - tall) / 2.0;
-        const double said = readingWidth(row.reading);
-        row.more->setGeometry({edge - kStepButton, y, kStepButton, tall});
-        row.reading->setGeometry({edge - kStepButton - kStepGap - said - 9,
-                                  row.box.y + (row.box.height - 20) / 2.0, said, 20});
-        row.less->setGeometry({row.reading->geometry().x - 9 - kStepGap - kStepButton, y,
-                               kStepButton, tall});
+        // One plate with the number in its middle and a step at either end. The buttons are
+        // given the plate's own height, so their plates and the plate are one surface.
+        const double said = std::max(44.0, readingWidth(row.reading));
+        const double y = row.box.y + (row.box.height - kStepHeight) / 2.0;
+        row.pill = {edge - right, y, right, kStepHeight};
+        const double tall = std::min(kStepHeight, row.less->sizeHint().height);
+        const double at = y + (kStepHeight - tall) / 2.0;
+        row.less->setGeometry({row.pill.x, at, kStepButton, tall});
+        row.more->setGeometry({row.pill.right() - kStepButton, at, kStepButton, tall});
+        row.reading->setGeometry({row.pill.x + kStepButton, y, said, kStepHeight});
     } else if (row.reading) {
-        const double said = readingWidth(row.reading);
-        row.reading->setGeometry({edge - 9 - said, row.box.y + (row.box.height - 20) / 2.0, said,
-                                  20});
+        const double y = row.box.y + (row.box.height - kStepHeight) / 2.0;
+        row.pill = {edge - right, y, right, kStepHeight};
+        row.reading->setGeometry({row.pill.x, y, row.pill.width, kStepHeight});
     }
 }
 
 void SettingsView::paint(ui::Painter &painter)
 {
-    // The page, and the hairline that parts the bar from the cards.
+    // The page. The bar is parted from the cards by the banner that begins where it ends, not
+    // by a line of its own, which is how the design carries it.
     painter.fillRect({0, 0, geometry().width, geometry().height}, shade(SettingsColor::PageBackground));
-    painter.drawHorizontalLine(0, kHeaderHeight, geometry().width, shade(ui::ColorId::Separator));
 
     // The badge is the island's own material in either appearance, because that is what the
     // band on the screen is.
-    painter.drawSmoothRectangle(m_badge, 9, shade(SettingsColor::BrandPlate), 1,
+    painter.drawSmoothRectangle(m_badge, 10, shade(SettingsColor::BrandPlate), 1,
                                 shade(SettingsColor::BrandPlateEdge));
-    drawGlyph(painter, Glyph::Island, m_badge.adjusted(6, 6, -6, -6),
+    drawGlyph(painter, Glyph::Island, m_badge.adjusted(8, 8, -8, -8),
               shade(SettingsColor::BrandPlateInk), 1.8);
 
     // The two pills the bar carries, and the dot that says whether an island answers.
-    painter.fillRoundedRect(m_versionPill, kPillHeight / 2.0, shade(SettingsColor::ReadingBackground),
-                            ui::themeCorners());
+    painter.fillRoundedRect(m_versionPill, m_versionPill.height / 2.0,
+                            shade(SettingsColor::ReadingBackground), ui::themeCorners());
     painter.fillRoundedRect(m_statusPill, kPillHeight / 2.0, shade(SettingsColor::ReadingBackground),
                             ui::themeCorners());
     if (m_statusPill.height > 0) {
         const double middle = m_statusPill.y + m_statusPill.height / 2.0;
-        const double x = m_statusPill.x + 9 + 3.5;
+        const double x = m_statusPill.x + 12;
         const ui::Color lit = m_state.serving ? shade(SettingsColor::StatusOn)
                                               : shade(SettingsColor::StatusIdle);
         if (m_state.serving)
             // The glow is the point of the dot: a light nobody can see is a state nobody
             // reads, so it bleeds a little past itself.
-            painter.fillEllipse({x - 4, middle - 4, 15, 15}, lit.withAlpha(lit.a / 255.0 * 0.22));
-        painter.fillEllipse({x, middle - 3.5, 7, 7}, lit);
+            painter.fillEllipse({x - 3.5, middle - 4.5, 16, 16},
+                                lit.withAlpha(lit.a / 255.0 * 0.22));
+        painter.fillEllipse({x, middle - 4.5, 9, 9}, lit);
+    }
+
+    // The switcher's marks. The control says the words and slides its own plate; what it cannot
+    // do is carry a sign beside them, so the page draws the four it knows with, one to each
+    // button, at the place the control divides its width into equal parts.
+    if (m_tabsBox.width > 0) {
+        const double each = m_tabsBox.width / double(kSectionCount);
+        const Glyph marks[] = {Glyph::Island, Glyph::Grid, Glyph::Cloud, Glyph::Info};
+        for (size_t index = 0; index < kSectionCount; ++index) {
+            const double centre = m_tabsBox.x + each * (double(index) + 0.5);
+            const double said = m_tabs->implicitItemWidth(index);
+            const double at = centre - (said + kTabMark + kTabMarkGap) / 2.0;
+            const ui::RectF mark {at, m_tabsBox.y + (m_tabsBox.height - kTabMark) / 2.0, kTabMark,
+                                  kTabMark};
+            const bool picked = size_t(m_section) == index;
+            drawGlyph(painter, marks[index], mark,
+                      picked ? shade(ui::ColorId::Text)
+                             : shade(ui::ColorId::Text).withAlpha(0.62),
+                      1.6);
+        }
     }
 
     const ui::RectF banner = m_banner[size_t(m_section)];
     if (banner.height > 0) {
         painter.drawSmoothRectangle(banner, kCardRadius, shade(SettingsColor::BannerBackground), 1,
                                     shade(SettingsColor::BannerEdge));
-        drawPreview(painter, {banner.right() - kBannerPad - kPreviewWidth,
-                              banner.y + (banner.height - kPreviewHeight) / 2.0, kPreviewWidth,
+        // The picture runs past the card and is cut by it, which is what says the page is
+        // showing a part of the screen rather than a plate drawn down to fit.
+        painter.save();
+        painter.clipRoundedRect(banner, kCardRadius, ui::Corners::Continuous);
+        drawPreview(painter, {banner.x + kPreviewLeft, banner.y + kPreviewTop, kPreviewWidth,
                               kPreviewHeight});
+        painter.restore();
     }
 
     // The cards, and the hairline between each pair of rows.
@@ -692,7 +811,7 @@ void SettingsView::paint(ui::Painter &painter)
             continue;
         painter.drawSmoothRectangle(card.box, kCardRadius, shade(SettingsColor::CardBackground), 1,
                                     shade(SettingsColor::CardEdge));
-        double edge = card.box.y + 14 + 16 + 10;
+        double edge = card.box.y + kCardTopPad + kHeadingRoom + 1;
         bool first = true;
         for (const Row &row : m_rows) {
             if (row.card != index)
@@ -705,17 +824,13 @@ void SettingsView::paint(ui::Painter &painter)
         }
     }
 
-    // The pill a read-out sits in, under the label that says the number. A rail's own
-    // reading is left plain: the number belongs to the rail it was measured from.
+    // The plate a number sits in, under the label that says it and the buttons that move it.
+    // A rail's own reading is left plain: the number belongs to the rail it was measured from.
     for (const Row &row : m_rows) {
-        if (m_cards[row.card].section != m_section || !row.reading || row.level)
+        if (m_cards[row.card].section != m_section || row.pill.width <= 0)
             continue;
-        const ui::RectF box = row.reading->geometry();
-        if (box.height <= 0)
-            continue;
-        painter.fillRoundedRect({box.x - 9, box.y - 1, box.width + 18, box.height + 2},
-                                (box.height + 2) / 2.0, shade(SettingsColor::ReadingBackground),
-                                ui::themeCorners());
+        painter.drawSmoothRectangle(row.pill, kPillRadius, shade(SettingsColor::StepPlate), 1,
+                                    shade(SettingsColor::StepPlateEdge));
     }
 }
 
@@ -756,16 +871,12 @@ void SettingsView::drawPreview(ui::Painter &painter, const ui::RectF &screen)
                        rim.withAlpha(rim.a / 255.0 * shown), 1.2);
 
     if (state.eyes) {
-        const double wide = companion::kEyeWidth * kPreviewScale;
-        const double high = companion::kEyeHeight * kPreviewScale;
-        const double gap = companion::kEyeGap * kPreviewScale;
-        const double y = band.y + (band.height - high) / 2.0;
-        const ui::Color white = ui::Color::rgb(0xFFFFFF).withAlpha(0.92 * shown);
-        const double radius = companion::kEyeRadius * kPreviewScale;
-        painter.fillRoundedRect({band.x + band.width / 2.0 - gap / 2.0 - wide, y, wide, high},
-                                radius, white, ui::themeCorners());
-        painter.fillRoundedRect({band.x + band.width / 2.0 + gap / 2.0, y, wide, high}, radius,
-                                white, ui::themeCorners());
+        // The band's own pair, drawn by the same hand: the same sizes, the same blink that
+        // narrows the eye instead of fading it, and the same glance and hop. Two white marks
+        // that never move are what the page used to say about a companion it had.
+        const double pair = (2 * companion::kEyeWidth + companion::kEyeGap) * kPreviewScale;
+        paintCompanion(painter, band, band.x + (band.width - pair) / 2.0, m_preview.look(),
+                       kPreviewScale, ui::Color::rgb(0xFFFFFF).withAlpha(0.92 * shown));
     }
     if (state.indicator) {
         constexpr double dot = 4;

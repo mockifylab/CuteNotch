@@ -14,6 +14,7 @@
 #include "core/metrics.h"
 #include <gtest/gtest.h>
 #include "ui/image.h"
+#include "ui/label.h"
 #include "ui/view.h"
 #include "ui/window.h"
 
@@ -189,7 +190,7 @@ TEST(IslandViewEyes, ACardTakesThePairOutOfTheWay)
     EXPECT_FALSE(stage.view->eyesAwake());
 }
 
-TEST(IslandViewEyes, AWelcomingBandHoldsItsPairAtItsLeftEdge)
+TEST(IslandViewEyes, AWelcomingBandHoldsItsPairAndGreetingInTheMiddle)
 {
     Stage stage;
     isle::IslandLayout layout;
@@ -199,10 +200,9 @@ TEST(IslandViewEyes, AWelcomingBandHoldsItsPairAtItsLeftEdge)
     ASSERT_GT(layout.shape().size.width, isle::bar::kWelcomeWidth - 2.0);
     stage.view->setWelcoming(true);
 
-    // The word shares the band, so the pair are found by where they are rather than by
-    // counting white: they keep to the inset they are struck at, side by side at the
-    // design's gap, instead of drifting into the middle of a sentence. They are arched for
-    // the greeting, so the measure is an arc's box rather than a pill's.
+    // The word and the pair are one greeting, so they are held in the middle together: the
+    // pair are found at the left of that group rather than at the band's own inset, and the
+    // measure of them is an arc's box rather than a pill's, since they are arched for it.
     const double pair = 2 * isle::companion::kEyeWidth + isle::companion::kEyeGap;
     ASSERT_LT(pair, isle::bar::kWelcomeWidth - 2 * isle::bar::kWelcomeInset);
     const std::vector<ui::RectF> found = whites(stage.shoot(layout));
@@ -217,17 +217,30 @@ TEST(IslandViewEyes, AWelcomingBandHoldsItsPairAtItsLeftEdge)
         }
         return nullptr;
     };
-    const ui::RectF *left = eyeAt(isle::bar::kWelcomeInset);
-    const ui::RectF *right = eyeAt(isle::bar::kWelcomeInset + isle::companion::kEyeWidth
-                                   + isle::companion::kEyeGap);
+    // Where the group begins, which is the left edge of the leftmost ink there is: the pair are
+    // at its head. The inset is a floor on the group rather than an answer for it — a band with
+    // the room to hold a greeting in its middle uses that room at both ends.
+    const double across = layout.shape().size.width;
+    ASSERT_FALSE(found.empty());
+    const double from = found.front().x;
+    const ui::RectF *left = eyeAt(from);
+    const ui::RectF *right = eyeAt(from + isle::companion::kEyeWidth + isle::companion::kEyeGap);
     ASSERT_TRUE(left != nullptr) << show(found);
     ASSERT_TRUE(right != nullptr) << show(found);
+    EXPECT_GT(from, isle::bar::kWelcomeInset) << "the greeting kept its inset instead of moving "
+                                                 "to the middle"
+                                              << show(found);
 
     // The greeting is glad: the arc crowns the eye rather than hollowing under it, which
     // is the one thing here that a wrong way round on the circle would look much the same.
     const double middle = layout.shape().size.height / 2.0;
     EXPECT_LT(left->y, middle) << show(found);
     EXPECT_LT(std::abs(left->y + left->height - middle), 3.0) << show(found);
+    // The same room at either end of it, which is what being centred as one group means. The
+    // word's own ink ends a few pixels short of the room it was measured at, so the measure is
+    // as loose as that and no looser: a pair left at the inset is off by tens.
+    const double to = found.back().x + found.back().width;
+    EXPECT_LT(std::abs(from - (across - to)), 9.0) << show(found);
 }
 
 TEST(IslandViewEyes, APairTurnedOffLeavesTheBandToItself)
@@ -303,10 +316,17 @@ struct Desk
         return window.grab(kFrameNs);
     }
 
-    // The card landed on one of the strip's pages, with a machine behind it.
-    void open(isle::IslandLayout &layout, isle::Tab tab, const isle::Telemetry &machine)
+    // The card landed on one of the strip's pages, with a machine behind it. `room` is the
+    // width the page was asked to open at, which is what decides how much height it has.
+    void open(isle::IslandLayout &layout, isle::Tab tab, const isle::Telemetry &machine,
+              int room = 720)
     {
-        view->setRoom(720);
+        view->setRoom(double(room));
+        // The card's own width comes from the settings, which is what decides its height, so a
+        // test that wants a roomier card says so there rather than to the view alone.
+        isle::NotchConfig::Values held;
+        held.expandedWidth = room;
+        layout.setSettings(held);
         layout.setOutput({1920, 1080});
         layout.setCardExtent(isle::state::cardWidthShare(size_t(tab)));
         layout.setState(isle::IslandState::Expanded);
@@ -465,6 +485,35 @@ isle::Telemetry machine()
     came.nightLight = true;
     came.nightShift = false;
     return came;
+}
+
+// Every word the card is holding up: the pool's leftovers are put away when a page is built, so
+// what is visible is what the page says. A test that reads the card this way is checking the
+// machine's numbers reached the page, rather than that some ink landed somewhere.
+std::vector<std::string> words(ui::View *parent)
+{
+    std::vector<std::string> said;
+    for (const auto &child : parent->children()) {
+        auto *one = dynamic_cast<ui::Label *>(child.get());
+        if (one && one->isVisible() && !one->text().empty())
+            said.push_back(one->text());
+    }
+    return said;
+}
+
+bool says(const std::vector<std::string> &found, const std::string &wanted)
+{
+    return std::find(found.begin(), found.end(), wanted) != found.end();
+}
+
+// The words for a failure to say what the page did read out, rather than only that it did not
+// say the one thing asked for.
+std::string join(const std::vector<std::string> &found)
+{
+    std::string out = " says:";
+    for (const std::string &one : found)
+        out += " \"" + one + "\"";
+    return out;
 }
 
 } // namespace
@@ -647,4 +696,73 @@ TEST(IslandViewShelf, ARowGivesBackWhatItHolds)
     EXPECT_EQ(taps, 2);
     EXPECT_TRUE(file);
     EXPECT_EQ(where, one);
+}
+
+// What the System page says about the machine, at the width the island actually opens at: the
+// three readings the cards are for, and the chip's temperature on the processor's own line. A
+// fourth row would be drawn over the three rather than after them, so the disk — the reading a
+// short card has no room for — belongs to the summary page instead.
+TEST(IslandViewSystem, SaysWhatTheMachineSays)
+{
+    Desk desk;
+    isle::IslandLayout layout;
+    isle::Telemetry came = machine();
+    came.cpu = 0.3;
+    came.memory = 0.26;
+    came.memoryUsed = 4.2 * 1024 * 1024 * 1024;
+    came.memoryTotal = 16.0 * 1024 * 1024 * 1024;
+    came.diskUsed = 214.0 * 1024 * 1024 * 1024;
+    came.diskTotal = 477.0 * 1024 * 1024 * 1024;
+    came.thermal = 54;
+    came.network = "wlp1s0";
+    came.netDown = 2.4 * 1024 * 1024;
+    came.netUp = 128 * 1024;
+    desk.open(layout, isle::Tab::System, came);
+    desk.shoot(layout);
+
+    const std::vector<std::string> found = words(desk.view);
+    EXPECT_TRUE(says(found, "CPU")) << join(found);
+    EXPECT_TRUE(says(found, "54°C")) << join(found);
+    EXPECT_TRUE(says(found, "Memory")) << join(found);
+    EXPECT_TRUE(says(found, "26%")) << join(found);
+    EXPECT_TRUE(says(found, "4.2")) << join(found);
+    EXPECT_TRUE(says(found, "/ 16 GB")) << join(found);
+    EXPECT_TRUE(says(found, "Network")) << join(found);
+    EXPECT_TRUE(says(found, "wlp1s0")) << join(found);
+    EXPECT_TRUE(says(found, "2.4 MB/s")) << join(found);
+    EXPECT_TRUE(says(found, "128 KB/s")) << join(found);
+
+    // A machine the island cannot read a temperature from gets no invented one: the line is
+    // simply not there, rather than a zero that would say the chip is cold.
+    came.thermal = -1;
+    came.network.clear();
+    desk.open(layout, isle::Tab::System, came);
+    desk.shoot(layout);
+    const std::vector<std::string> blind = words(desk.view);
+    EXPECT_FALSE(says(blind, "°C")) << join(blind);
+    EXPECT_TRUE(says(blind, "CPU")) << join(blind);
+}
+
+// The reading the cards have no room for is still said, in the machine's own units, where the
+// island keeps the rest of what it knows about itself and the box it is running in.
+TEST(IslandViewSystem, TheSummarySaysWhatTheDiskHolds)
+{
+    Desk desk;
+    isle::IslandLayout layout;
+    isle::Telemetry came = machine();
+    came.diskUsed = 214.0 * 1024 * 1024 * 1024;
+    came.diskTotal = 477.0 * 1024 * 1024 * 1024;
+    desk.open(layout, isle::Tab::Overview, came);
+    desk.shoot(layout);
+
+    const std::vector<std::string> found = words(desk.view);
+    EXPECT_TRUE(says(found, "Disk")) << join(found);
+    EXPECT_TRUE(says(found, "214 / 477 GB")) << join(found);
+
+    // A machine whose disk the island cannot name says that rather than a line of dashes.
+    came.diskTotal = 0;
+    desk.open(layout, isle::Tab::Overview, came);
+    desk.shoot(layout);
+    const std::vector<std::string> gone = words(desk.view);
+    EXPECT_TRUE(says(gone, "not readable")) << join(gone);
 }

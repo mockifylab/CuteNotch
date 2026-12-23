@@ -20,8 +20,10 @@ Description: A dynamic island for the Cutefish desktop
  without one the notch still serves its settings and draws nothing rather than
  drawing in the wrong layer.
  .
- The island checks its own repository for a published release and says what it
- finds; it never installs anything. Where to look is yours to name, and until it
+ The island asks its own repository for a published release, brings down the package
+ that release carries, and puts it in through the system's own installer when you
+ press it to; nothing happens that you did not ask for, and installing moves the
+ island rather than the desktop around it. Where to look is yours to name, and until it
  is named the settings page says so. Hanging the island off the top edge is a
  placement the compositor grants by executable path, so this package names its
  own binary in /usr/share/cutefish/compositor/window-placement-clients.d.
