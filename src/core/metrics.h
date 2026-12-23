@@ -36,7 +36,49 @@ inline constexpr double kClockAloneWidth = 140;
 inline constexpr double kLargeExtraHeight = 2;
 inline constexpr double kLargeExtraRadius = 1;
 
+// The welcome: the band stretched sideways to hold a pair of eyes and a word, and no
+// taller than it is all day. It opens from the middle, so the same centring that
+// carries the band carries it.
+inline constexpr double kWelcomeWidth = 236;
+inline constexpr double kWelcomeInset = 22;
+inline constexpr double kWelcomeGap = 13;
+inline constexpr double kWelcomeWord = 14.5;
+
 } // namespace bar
+
+// The companion: the two eyes the band wears while nothing else is up. Sizes are the
+// design's, measured on the band's own line; the timings are what the expressions read
+// as character rather than as a clock.
+namespace companion {
+
+inline constexpr double kEyeWidth = 6;
+inline constexpr double kEyeHeight = 10;
+inline constexpr double kEyeRadius = 3;
+inline constexpr double kEyeGap = 8;
+// How far an eye is at its flattest, which is a blink's bottom rather than a line.
+inline constexpr double kBlinkFloor = 0.1;
+
+// The idle beat: something happens every four to nine seconds, so the pair is never a
+// still image that happens to be white.
+inline constexpr double kIdleLeast = 4.0;
+inline constexpr double kIdleMost = 9.0;
+inline constexpr double kBlinkSeconds = 0.13;
+inline constexpr double kGlanceLeast = 4.0;
+inline constexpr double kGlanceMost = 6.0;
+inline constexpr double kGlanceSeconds = 0.24;
+inline constexpr double kGlanceHold = 1.2;
+// The fade that gets out of the way of a pill or a card, and the same coming back.
+inline constexpr double kYieldSeconds = 0.15;
+// Left alone for this long, the pair lies down until the machine is used again.
+inline constexpr double kAfkSeconds = 300.0;
+// The z that floats off a sleepy pair, and how long it takes to be gone.
+inline constexpr double kZSeconds = 2.4;
+inline constexpr double kZSize = 9;
+inline constexpr double kZRise = 14;
+
+inline constexpr ui::Color kWhite {255, 255, 255, 255};
+
+} // namespace companion
 
 namespace state {
 
@@ -55,11 +97,12 @@ namespace state {
 inline constexpr double kCardWidthShares[] = {
     1.00, // Music: the record and its words, laid along the card
     0.97, // Focus: the ring, which needs no width to hold it
-    1.00, // Reminders: the design's own box
+    1.00, // Notifications: the design's own box
     1.06, // Shelf: the row of cards, which runs further than it stands
     1.00, // Calendar: seven columns of days
     1.02, // Controls: three rails, each with its word and its number
     1.06, // System: a gauge and its meters, which read better spread out
+    1.02, // Overview: two columns, the island's own affairs
 };
 
 // The narrowest a page may be, as a share of the page's expanded width: what the
@@ -176,6 +219,14 @@ inline constexpr double kLyricLine = 38;
 inline constexpr double kLyricSize = 19;
 inline constexpr double kLyricLeadSize = 22;
 inline constexpr double kLyricLines = 4;
+// The column is a card of its own inside the card: the same language as the sub-cards on
+// the other pages, so the words are visibly a thing the record carries rather than text
+// left on the black. Its floor is the wave, which is the record's shape rather than a
+// second scrubber.
+inline constexpr double kLyricRadius = 20;
+inline constexpr double kLyricPad = 18;
+inline constexpr double kLyricWave = 30;
+inline constexpr int kLyricWaveBars = 26;
 
 // Shelf: the cards dropped and copied, in a row that runs off the card's edge.
 inline constexpr double kItemWidth = 175;
@@ -207,20 +258,59 @@ inline constexpr double kStartWidth = 119;
 inline constexpr double kStartHeight = 48;
 inline constexpr double kStartTextSize = 20;
 
-// Reminders and notifications: one row per thing, with a rule under it.
+// Notifications and the shelf: one row per thing, with a rule under it. The title is the
+// line a person reads and the body the one they skim, so the two are set a step apart. The
+// stamp is a fixed width because four rows of "2h", "12m", "just now" lined up at the right
+// hand end is what makes a list read as a list.
 inline constexpr double kRowHeight = 44;
 inline constexpr double kCheck = 22;
 inline constexpr double kRowIcon = 25;
 inline constexpr double kRowRadius = 8;
 inline constexpr double kRowSenderSize = 21;
+inline constexpr double kRowTitleSize = 17.5;
 inline constexpr double kRowBodySize = 18;
 inline constexpr double kRowTimeSize = 16;
+inline constexpr double kRowAgoSize = 15;
+inline constexpr double kRowAgoWidth = 58;
+// A picture the shelf holds: the block is the row's leading edge, and the file behind it is
+// decoded once at twice the block so the corners stay smooth at the display's scale.
+inline constexpr double kShelfThumb = 34;
+inline constexpr double kShelfThumbRadius = 8;
 
-// System: the gauge, and the meters beside it.
+// System: the three cards the machine is read from, equal in size and struck from the
+// room the page has rather than from a design measure. The gauge is the reading now and
+// the sparkline the last half-minute of it, so the two together say whether the machine
+// is busy or only was.
 inline constexpr double kGauge = 118;
+inline constexpr double kTelemetryGap = 18;
+inline constexpr double kTelemetryRadius = 20;
+inline constexpr double kTelemetryPad = 16;
+inline constexpr double kSparkBars = 20;
+inline constexpr double kSparkHeight = 34;
+inline constexpr double kMemorySegments = 10;
 // The two numbers the network line carries, and the marks they ride.
 inline constexpr double kSpeedSize = 15.5;
 inline constexpr double kSpeedSign = 12;
+
+// Overview: the island's own summary. Its name and number at the left, the tiles that
+// jump to a page under them, and the lines that say what is actually up at the right.
+// The tiles are struck as a row that wraps rather than as a grid so a page the switches
+// turned off takes its tile out of the row without leaving a hole in it.
+inline constexpr double kNameSize = 27;
+inline constexpr double kVersionSize = 15;
+inline constexpr double kVersionPad = 11;
+inline constexpr double kSummarySize = 16.5;
+inline constexpr double kJumpTile = 40;
+inline constexpr double kJumpGap = 9;
+inline constexpr double kJumpIcon = 18;
+inline constexpr double kJumpNameSize = 15.5;
+inline constexpr double kStatusRow = 32;
+inline constexpr double kStatusNameSize = 17;
+inline constexpr double kStatusValueSize = 16.5;
+inline constexpr double kStatusDot = 7;
+// How much of the page the island's own name and its tiles get. The rest is the status
+// column, which has the longer words in it.
+inline constexpr double kJumpSplit = 0.5;
 
 // Controls: the three rails the machine is set from, one to a line. The track is
 // thinner than the record's own scrubber on purpose: three of them stacked make a
@@ -234,6 +324,19 @@ inline constexpr double kLevelNameWidth = 132;
 inline constexpr double kLevelValueWidth = 52;
 inline constexpr double kLevelNameSize = 17.5;
 inline constexpr double kLevelValueSize = 16.5;
+
+// The quick toggles, which share the page with the rails: the grid at the card's left, the
+// levels at its right. Only four of them, and only things the island can answer for with
+// one press — a pill that changes nothing is the card lying about itself.
+inline constexpr double kToggleSplit = 0.44;
+inline constexpr double kToggleRow = 48;
+inline constexpr double kToggleGap = 12;
+inline constexpr double kTogglePad = 14;
+inline constexpr double kToggleRadius = 16;
+inline constexpr double kToggleIcon = 19;
+inline constexpr double kToggleNameSize = 17;
+inline constexpr double kSwitchWidth = 34;
+inline constexpr double kSwitchHeight = 20;
 
 } // namespace card
 
@@ -257,6 +360,10 @@ inline constexpr int kCrossFadeOutMs = 160;
 inline constexpr int kCrossFadeInMs = 320;
 inline constexpr int kCrossFadeDelayMs = 120;
 inline constexpr int kPageChangeMs = 260;
+// The strip's active pill travelling from the tile it was on to the one the pointer
+// picked. Shorter than the page's own change: the pill is the answer, and the answer
+// should arrive before the thing it answers to.
+inline constexpr int kPillSlideMs = 220;
 inline constexpr int kWidthGlideMs = 360;
 inline constexpr int kHideUpMs = 260;
 inline constexpr int kHideDownMs = 300;

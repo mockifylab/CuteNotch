@@ -6,11 +6,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "core/clipboard_store.h"
 #include "core/island_layout.h"
 #include "core/island_shape.h"
 #include "core/media_watcher.h"
+#include "core/notification_store.h"
+#include "island/companion_eyes.h"
 #include "island/island_glyphs.h"
 #include "ui/image.h"
 #include "ui/view.h"
@@ -23,17 +27,22 @@ class Painter;
 namespace cutefish::isle {
 
 // What the card's strip switches between, in the order the design puts them left to
-// right along the card's top edge. The island's own affairs are not among them: the gear
-// at the strip's right hand end opens the settings application instead of a page, because
-// a panel of switches drawn in a band 34 pixels tall is a form nobody can fill in.
+// right along the card's top edge. The island's settings are not among them: the gear at
+// the strip's right hand end opens the settings application instead of a page, because a
+// form of switches and steppers drawn in the card's room is one nobody can fill in. What
+// is among them is the island's own summary — what it is called, and what it has up and
+// running — which is a page rather than a form.
 enum class Tab {
     Music,
     Focus,
-    Reminders,
+    Notifications,
     Shelf,
     Calendar,
     Controls,
     System,
+    // The island's own affairs, at the strip's right hand end: what it is called, what
+    // version, and which of its parts are actually up and running.
+    Overview,
 };
 
 // What the machine itself says, read by the window and handed over: the card's System
@@ -61,6 +70,35 @@ struct Telemetry {
     double brightness = -1.0;
     double keyboard = -1.0;
     double volume = -1.0;
+    // Whether the sink is muted, and what the compositor's night light says: `nightLight`
+    // is whether the display can be warmed at all, `nightShift` whether it is. A pill for
+    // either is drawn only when the machine has the thing to answer for.
+    bool muted = false;
+    bool nightLight = false;
+    bool nightShift = false;
+    // Whether the desktop's own do not disturb is on, and whether the desktop has one to
+    // ask about. Where it does, the card's quiet pill says what the desktop says; where it
+    // does not, the island's own state stands on its own.
+    bool quiet = false;
+    bool hasQuiet = false;
+};
+
+// What the island is rather than what the machine is: the Overview page's subject, and
+// every part of it something the window can actually say. The card has no business
+// guessing at these, so they arrive from outside like the telemetry does.
+struct Features {
+    // What the build was numbered, which is the same word the settings application and
+    // the update checker use.
+    std::string version = ISLE_NOTCH_VERSION;
+    // The housing's own shape, which the page can turn the ears off without a reboot.
+    bool concave = true;
+    // Whether the compositor handed a geometry over. Without it the island draws where
+    // it was put rather than where the screen's notch is, and says so.
+    bool placed = false;
+    // The band's height, which the menu bar owns and the island only matches.
+    double bandHeight = 0.0;
+    // The corner the page asked for.
+    double cornerRadius = 0.0;
 };
 
 // The island's ink: the housing, the band's line, and the card's strip and page.
@@ -101,6 +139,21 @@ public:
     void setDate(const std::string &day);
     void setTime(const std::string &clock);
     void setTelemetry(const Telemetry &came);
+    // What the island itself is set to, for its own page. The switches the card can
+    // reach are in Prefs; the rest of it the window reports.
+    void setFeatures(const Features &came);
+    const Features &features() const { return m_features; }
+    // What the desktop's notification centre has said lately, read by the window and handed
+    // over: the card's page has no business opening files of its own. Newest first.
+    void setNotices(const std::vector<Notice> &came);
+    // What the machine has held lately, the same arrangement: the shelf shows the desktop's
+    // own history, and both halves of it come in one list because a row says which it is.
+    void setClips(const std::vector<Clip> &came);
+    // Which half of the shelf the page is on: 0 the words, 1 the files and pictures. It stays
+    // as the pointer left it between openings, because a person who was looking for a file is
+    // still looking for one.
+    int shelfSegment() const { return m_shelfSegment; }
+    void setShelfSegment(int which);
 
     // Which of the card's pages the island keeps, and how long the shelf holds what is
     // dropped on it. The settings are the application's affair; the card is told.
@@ -114,8 +167,29 @@ public:
     void setPrefs(const Prefs &came);
     const Prefs &prefs() const { return m_prefs; }
 
+    // The companion: the pair of eyes the band wears, and the welcome it stretches into
+    // when the session comes back. Both are the band's own affair; a card never wears
+    // them, and says so by taking the pair out of the way.
+    void setEyes(bool on);
+    bool eyes() const { return m_eyes.enabled(); }
+    // What the pair is doing right now, which is the view's own affair but the island's
+    // picture to judge, and whether the machine was used, which is what wakes them.
+    CompanionEyes::Look look() const { return m_eyes.look(); }
+    void noteActivity() { m_eyes.noteActivity(); }
+    // Whether the band still has something to draw, which is what keeps a window awake
+    // at its own slow beat rather than at the springs' fast one.
+    bool eyesAwake() const;
+    void setWelcoming(bool on);
+    bool welcoming() const { return m_welcome; }
+
     // Whether the island is showing the card rather than the band.
     bool showsCard() const;
+    // Whether the card's ink has something of its own still moving, which is what keeps
+    // the window drawing frames after the springs have landed.
+    bool inkMoving() const { return m_pill < 1.0; }
+    // Whether what is up is the band: not the card, and not the tab either, which is too
+    // short to wear the pair. The only shape the eyes are awake on.
+    bool onBand() const;
     Tab tab() const { return m_tab; }
     void setTab(Tab tab);
 
@@ -123,6 +197,13 @@ public:
     // it is a timer, not a preference.
     bool focusRunning() const { return m_running; }
     int focusMinutes() const { return m_minutes; }
+
+    // Do not disturb, which the desktop owns where it has it: with it on the island stops
+    // coming up on its own. The card still opens when it is asked for, because being told to
+    // stay shut is not what the switch says. Setting this is for the window, which hears the
+    // desktop move; pressing the pill is what asks, through `onQuiet`.
+    bool quiet() const { return m_quiet; }
+    void setQuiet(bool on);
 
     // The pointer, and what the card's controls ask for.
     std::function<void()> onEntered;
@@ -134,10 +215,23 @@ public:
     std::function<void(double fraction)> onBrightness;
     std::function<void(double fraction)> onVolume;
     std::function<void(double fraction)> onKeyboard;
+    // The quick toggles, each asking the machine for the one thing it can actually be
+    // asked: the sink's mute, the compositor's night light, and the island's own companion.
+    std::function<void()> onMute;
+    std::function<void()> onNightShift;
+    std::function<void(bool on)> onEyes;
+    // Do not disturb, which the window is told about because it is the window that decides
+    // whether the band comes up on its own.
+    std::function<void(bool on)> onQuiet;
     // The strip's gear, which asks for the island's own application rather than a page:
     // the card has no room for the switches, and says nothing about what opens.
     std::function<void()> onSettings;
     std::function<void(Tab)> onTabPicked;
+    // A row of the shelf, which asks for the thing to be put back: the text goes on the
+    // clipboard, the file is opened where it lives. The card hands over what the row holds so
+    // the window does not have to keep its own copy of the list to know what was pressed.
+    std::function<void(const std::string &text, const std::string &path, bool file)>
+            onClipPicked;
 
 protected:
     void paint(ui::Painter &) override;
@@ -164,6 +258,8 @@ private:
         Start,
         Month,
         Segment,
+        Toggle,
+        Clip,
     };
 
     // A rail the card's ink can be dragged along: the record's place, the screen's
@@ -213,13 +309,24 @@ private:
     // One pass over the card: the strip, then the page, then what can be pressed.
     void build();
     void buildStrip();
+    // The band's own words: the welcome the session says coming back, and the z a
+    // sleepy pair lets go of. Both are text, so both go through the pool.
+    void buildBand();
+    // The pair, drawn straight from their state: they are awake when there is no card to
+    // build, so they cannot ride the lists the card's ink is made of.
+    void paintEyes(ui::Painter &painter);
     void buildMusic();
     void buildFocus();
-    void buildReminders();
+    void buildNotices();
     void buildShelf();
     void buildCalendar();
     void buildControls();
+    // One quick toggle: its mark, its word and the little switch that says where it
+    // stands. Returns the row it took, so the grid can be struck from what is left.
+    void buildSwitch(const std::string &name, Glyph sign, bool on, int which,
+                     const ui::RectF &box, double s, double came);
     void buildSystem();
+    void buildOverview();
     // The parts more than one page is made of. Each returns where the page's own
     // content can start below it.
     double buildHeader(std::optional<Glyph> trailing, const std::string &name,
@@ -228,11 +335,6 @@ private:
                        double s, double came);
     void buildStepper(const std::string &name, int value, const ui::RectF &box, double s,
                       double came, int which);
-    // One line of the System page: its name, what it reads, and how full it is. The
-    // reading is passed as words rather than as a number because a line of memory says
-    // gigabytes and a line of battery says percent.
-    void buildMeter(const std::string &name, double value, const std::string &reading,
-                    const ui::RectF &box, double s, double came);
     // Where the pointer is along the rail being held, and the ink for that share.
     double railAt(double x) const;
     void showRail(double at);
@@ -273,14 +375,38 @@ private:
     double waveAt(int index) const;
     double barAt(int index, int count) const;
     void loadCover();
+    // A picture the shelf is holding, decoded once at the block's size and kept until the
+    // list moves: the card rebuilds its ink every frame, and a file is not something to
+    // re-read for that. Null when the file cannot be read, which is cached too.
+    ui::Image thumbFor(const std::string &path);
     void tickFocus(double seconds);
 
     IslandShape m_shape;
     NowPlaying m_media;
     Telemetry m_telemetry;
+    Features m_features;
     Prefs m_prefs;
+    // The pair, and whether the band is stretched for the welcome. Neither is the card's
+    // business: a card takes the pair out of the way rather than wearing them.
+    CompanionEyes m_eyes;
+    bool m_welcome = false;
     ui::Image m_cover;
     std::vector<double> m_wave;
+    // The load as it has read lately, oldest first, which is the System page's sparkline.
+    // Kept here rather than in the window because it is ink: the card is the only thing
+    // that shows it, and a page nobody has opened needs no history of its own.
+    std::vector<double> m_cpu;
+    // What the centre has said, as the window read it. Kept here because it is ink: the
+    // page is the only thing that shows it.
+    std::vector<Notice> m_notices;
+    std::vector<Clip> m_clips;
+    // Which of the shelf's rows is which entry, for the half of them the page is showing.
+    // Rebuilt with the page, because a segment change moves them.
+    std::vector<size_t> m_clipSlots;
+    // The pictures among them, decoded at the block's size, newest last. Kept beside the
+    // list rather than in it because the list is what the window hands over, and an image
+    // is the card's own affair.
+    std::vector<std::pair<std::string, ui::Image>> m_thumbs;
     std::optional<std::string> m_coverLoadedFor;
 
     // The card as built this frame.
@@ -308,12 +434,26 @@ private:
     double m_since = 0.0;
     double m_beats = 0.0;
     Tab m_tab = Tab::Music;
+    // The strip's active pill, which travels between the tiles rather than appearing on
+    // the one the pointer picked. Both ends are kept as shares of the strip's own width,
+    // which is the only way a pill can survive a card whose sides move while it is in
+    // flight: the tile it left and the tile it is aimed at are measured again every frame.
+    double m_pillFrom = 0;
+    double m_pillWideFrom = 0;
+    double m_pillTo = 0;
+    double m_pillWideTo = 0;
+    double m_pill = 1.0;
+    // Which tile the pill is on its way to, which is what says a new ask came in.
+    Tab m_pillTab = Tab::Music;
+    bool m_pillSeen = false;
 
     // The Focus page's timer.
     int m_minutes = 25;
     int m_break = 5;
     double m_left = 25 * 60.0;
     bool m_running = false;
+    // Do not disturb, which the card's own quick toggle turns over.
+    bool m_quiet = false;
     // Which month the calendar is on, and which half of the shelf is showing.
     int m_monthShift = 0;
     int m_shelfSegment = 0;

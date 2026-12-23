@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
@@ -204,6 +205,62 @@ int main(int argc, char **argv)
     frames.push_back(shoot(window, view, layout, "band", held));
     dump += "band compact settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
 
+    // The companion. The pair fades in over the yield's clock, so the band is stepped
+    // along until they are whole; what they do after that is their own choice, which is
+    // why the blink and the glance are waited for rather than asked for.
+    {
+        for (int i = 0; i < 8; ++i)
+            view.advanceInk(0.033);
+        frames.push_back(shoot(window, view, layout, "band-eyes", held));
+
+        bool sawBlink = false;
+        bool sawGlance = false;
+        for (int i = 0; i < int(180.0 / 0.033) && !(sawBlink && sawGlance); ++i) {
+            view.advanceInk(0.033);
+            const isle::CompanionEyes::Look look = view.look();
+            if (!sawBlink && look.openness < 0.7) {
+                frames.push_back(shoot(window, view, layout, "band-eyes-blink", held));
+                sawBlink = true;
+            } else if (!sawGlance && std::abs(look.glance) > 2.5) {
+                frames.push_back(shoot(window, view, layout, "band-eyes-glance", held));
+                sawGlance = true;
+            }
+        }
+        dump += "eyes blink=" + std::string(sawBlink ? "yes" : "no")
+                + " glance=" + std::string(sawGlance ? "yes" : "no") + "\n";
+
+        // A machine left alone: the pair flat, and the z up and away from them.
+        view.advanceInk(isle::companion::kAfkSeconds + 1.4);
+        frames.push_back(shoot(window, view, layout, "band-eyes-sleepy", held));
+        view.noteActivity();
+        for (int i = 0; i < 8; ++i)
+            view.advanceInk(0.033);
+    }
+
+    // The welcome: the same band, stretched sideways for the word, on the springs rather
+    // than landed, so the frame shows what the session says coming back.
+    {
+        layout.setWelcome(true);
+        view.setWelcoming(true);
+        int step = 0;
+        for (int i = 0; i < 60; ++i) {
+            const bool moving = layout.advance(kFrameSeconds);
+            view.advanceInk(kFrameSeconds);
+            if (i % 10 == 0 || !moving) {
+                char name[64];
+                std::snprintf(name, sizeof(name), "welcome-%02d", step++);
+                frames.push_back(shoot(window, view, layout, name, held));
+            }
+            if (!moving)
+                break;
+        }
+        frames.push_back(shoot(window, view, layout, "band-welcome", held));
+        dump += "welcome settled=" + std::string(layout.settled() ? "yes" : "no") + "\n";
+        layout.setWelcome(false);
+        layout.snap();
+        view.setWelcoming(false);
+    }
+
     // The music the watcher reports: the card shows it, while the band is too short
     // for anything but its own line.
     const std::string art = writeCover(directory);
@@ -222,7 +279,63 @@ int main(int argc, char **argv)
     machine.brightness = 0.6;
     machine.keyboard = 0.67;
     machine.volume = 0.45;
+    // The Controls page's pills: a sink that is not muted and a display that can be warmed
+    // but is not, so two of the four are lit and the page says what the machine says.
+    machine.muted = false;
+    machine.nightLight = true;
+    machine.nightShift = false;
+    machine.hasQuiet = true;
+    machine.quiet = false;
+    // The load the System page draws its sparkline from: the card keeps what it is told, so
+    // a history is what a machine that has been running for a minute reads as.
+    for (int i = 0; i < 14; ++i) {
+        machine.cpu = 0.28 + 0.22 * std::sin(double(i) * 0.7);
+        view.setTelemetry(machine);
+    }
+    machine.cpu = 0.28;
     view.setTelemetry(machine);
+
+    // What the island says about itself on its own page: the numbers this run actually
+    // has, rather than the design's promises.
+    // What the desktop's centre would say, written by hand so the sheet shows the page with
+    // something on it. The island reads the real file; the capture does not, because a
+    // screenshot of whatever happened to be on the machine is not a design reference.
+    const std::vector<isle::Notice> said {
+            {"Build Finished", "cutefish-shell-0.12 installed. Restart to take it.", "Settings", 40.0},
+            {"Main-Top Menu", "The Agent finished this turn.", "Qoder App", 62.0 * 12},
+            {"Battery Low", "6% left and the charger is not in.", "Power", 60.0 * 60 * 3},
+            {"Weekly Note", "The widget grid takes three sizes now.", "Notes", 60.0 * 60 * 27},
+    };
+    view.setNotices(said);
+
+    // The shelf's own two halves, likewise written by hand. The pictures are files the
+    // desktop ships, so the thumbnail a row draws is a real decode of a real file rather than
+    // a grey box standing in for one; the names are what the history would have said.
+    // text, path, whether it was copied as a file, whether it is a picture, how long ago
+    const std::vector<isle::Clip> copied {
+            {"git commit -m \"The shelf reads the desktop's own history\"", {}, false, false,
+             45.0},
+            {"Reion Wong <reionwong@gmail.com>", {}, false, false, 60.0 * 22},
+            {"SPDX-License-Identifier: BSD-3-Clause", {}, false, false, 60.0 * 60 * 5},
+            {"The notch is 28 pixels because the menu bar is.", {}, false, false, 60.0 * 60 * 30},
+            {"Image · jpeg", "/usr/share/backgrounds/cutefishos/wallpaper-10.jpg", true, true,
+             60.0 * 8},
+            {"Muhammad Irfan Ullah - CV.pdf", "/home/cosmire/Desktop/Muhammad Irfan Ullah - CV.pdf",
+             true, false, 60.0 * 60 * 20},
+            {"Image · jpeg", "/usr/share/backgrounds/cutefishos/default.jpg", true, true,
+             60.0 * 60 * 26},
+            {"helium-bin_0.23.4.1-1_amd64.deb", "/home/cosmire/Downloads/helium-bin_0.23.4.1-1_amd64.deb",
+             true, false, 60.0 * 60 * 50},
+    };
+    view.setClips(copied);
+
+    isle::Features self;
+    self.version = ISLE_NOTCH_VERSION;
+    self.concave = true;
+    self.placed = true;
+    self.bandHeight = isle::bar::kHeight;
+    self.cornerRadius = double(values.cornerRadius);
+    view.setFeatures(self);
 
     // The band opens straight into the card: one move, and the frames of it.
     {
@@ -263,11 +376,12 @@ int main(int argc, char **argv)
     const std::pair<const char *, isle::Tab> pages[] = {
         {"tab-music", isle::Tab::Music},
         {"tab-focus", isle::Tab::Focus},
-        {"tab-reminders", isle::Tab::Reminders},
+        {"tab-notifications", isle::Tab::Notifications},
         {"tab-shelf", isle::Tab::Shelf},
         {"tab-calendar", isle::Tab::Calendar},
         {"tab-controls", isle::Tab::Controls},
         {"tab-system", isle::Tab::System},
+        {"tab-overview", isle::Tab::Overview},
     };
     for (const auto &[name, tab] : pages) {
         layout.setCardExtent(isle::state::cardWidthShare(size_t(tab)));
@@ -275,6 +389,15 @@ int main(int argc, char **argv)
         view.setTab(tab);
         frames.push_back(shoot(window, view, layout, name, held));
     }
+    // The shelf's other half, which the page only reaches by its own segment: the files and
+    // the pictures, each picture with the face it was copied from.
+    layout.setCardExtent(isle::state::cardWidthShare(size_t(isle::Tab::Shelf)));
+    layout.snap();
+    view.setTab(isle::Tab::Shelf);
+    view.setShelfSegment(1);
+    frames.push_back(shoot(window, view, layout, "tab-shelf-files", held));
+    view.setShelfSegment(0);
+
     view.setTab(isle::Tab::Music);
     layout.setCardExtent(isle::state::cardWidthShare(0));
     view.setNowPlaying(track(art, "Midnight Patrol", "The Isles"));
@@ -349,14 +472,21 @@ int main(int argc, char **argv)
     }
     const bool sheetSaved = sheet.savePng(directory + "/island-sheet.png");
 
-    // The media card at full size over the backdrop, for reading the ink without
-    // zooming into the strip.
+    // The frames worth reading whole over the backdrop rather than as a row of the
+    // strip: the record's card, the pages, the band with its pair in it and the welcome.
     for (const Frame &frame : frames) {
-        if (!frame.name.starts_with("media-") || frame.ink.isNull())
+        const std::string &name = frame.name;
+        const bool whole = name.starts_with("media-") || name.starts_with("tab-")
+                || name.starts_with("band-eyes") || name == "band-welcome";
+        if (!whole || frame.ink.isNull())
             continue;
-        ui::Image over = wallpaperOrFallback(wallpaper, kStripWidth, kRowHeight);
+        // A band is judged on its own line, so its picture is that line and a little of what
+        // hangs below it; anything that leans past the bar gets the whole row.
+        const bool band = frame.ink.height() <= int(isle::bar::kHeight) + 1;
+        const int tall = band ? 5 * int(isle::bar::kHeight) : kRowHeight;
+        ui::Image over = wallpaperOrFallback(wallpaper, kStripWidth, tall);
         blend(over, frame.ink, (kStripWidth - frame.ink.width()) / 2, 0);
-        over.savePng(directory + "/" + frame.name + "-over.png");
+        over.savePng(directory + "/" + name + "-over.png");
     }
 
     if (FILE *file = fopen((directory + "/island-frames.txt").c_str(), "w")) {

@@ -100,6 +100,17 @@ void IslandLayout::setState(IslandState state)
     aim();
 }
 
+void IslandLayout::setWelcome(bool on)
+{
+    if (m_welcome == on)
+        return;
+    m_welcome = on;
+    // Only the band stretches. A card is already wider than the word, and the tab the
+    // island leaves itself in when it is turned off is not there to be read.
+    if (m_state == IslandState::Compact)
+        aim();
+}
+
 double IslandLayout::idleWidth() const
 {
     if (m_values.shape == "compact")
@@ -126,7 +137,8 @@ double IslandLayout::widthFor(IslandState state) const
     case IslandState::Rest:
         return state::kTabWidth;
     case IslandState::Compact:
-        return idleWidth();
+        return m_welcome ? std::min(bar::kWelcomeWidth, m_output.width - 2 * state::kScreenMargin)
+                         : idleWidth();
     case IslandState::Expanded:
         return expandedWidthFor(m_widthShare);
     }
@@ -165,6 +177,11 @@ double IslandLayout::radiusFor(IslandState state) const
 
 double IslandLayout::shoulderFor(IslandState state) const
 {
+    // The ears are the only part of the housing the page can turn off. Without them the
+    // outline's quarter-curves straighten into a rectangle hanging from the screen's edge,
+    // which is what clampedShoulder's zero does on its own.
+    if (!m_values.concave)
+        return 0;
     switch (state) {
     case IslandState::Rest:
     case IslandState::Compact:

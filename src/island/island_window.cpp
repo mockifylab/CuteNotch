@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
@@ -19,9 +20,11 @@
 #include "base/logging.h"
 #include "base/process.h"
 #include "core/metrics.h"
+#include "core/clipboard_store.h"
 #include "core/program_paths.h"
 #include "island/island_view.h"
 #include "ui/application.h"
+#include "ui/clipboard.h"
 
 namespace cutefish::isle {
 
@@ -34,6 +37,19 @@ constexpr double kFrameSeconds = 0.016;
 // How long to keep drawing after asking for a room the compositor has not granted
 // yet, so a configure that lands late still gets its ink centred on it.
 constexpr int kRoomGraceFrames = 10;
+
+// How often the band is drawn once the springs have landed and only the pair is left
+// moving. A blink is 130 ms, so three frames of it are on screen: enough to read as an
+// eye closing rather than as a flicker, and slow enough that an island nobody is looking
+// at is not waking the machine sixty times a second to be occasionally alive.
+constexpr auto kBeat = std::chrono::milliseconds(33);
+constexpr double kBeatSeconds = 0.033;
+
+// How long the welcome holds before the band goes back to its idle width.
+constexpr auto kWelcomeHold = std::chrono::milliseconds(2800);
+// The island starts with the session, so a welcome a moment after it is on screen is the
+// session saying it has begun rather than a window that appeared for no reason.
+constexpr auto kWelcomeOnOpen = std::chrono::milliseconds(900);
 
 // How often the machine is asked what it is doing. The card's System page is a
 // readout, not a monitor, and one a second is more than enough for that.
@@ -258,7 +274,7 @@ void writeBrightness(double fraction)
 // The machine's sound. Nothing on the bus owns it here, so the card goes through the
 // same tool a person would type: a fixed command with a number this file formatted,
 // run once a gesture rather than once a frame.
-double readVolume()
+double readVolume(bool &muted)
 {
     FILE *out = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
     if (!out)
@@ -271,6 +287,9 @@ double readVolume()
     const size_t at = line.find("Volume:");
     if (at == std::string::npos)
         return -1;
+    // The same line says whether the sink is muted, so the card's pill and its level come
+    // from one read of the tool rather than from two that can disagree.
+    muted = line.find("[MUTED]") != std::string::npos;
     const double value = firstNumber(line, at + 7);
     return value < 0 ? -1 : std::clamp(value, 0.0, 1.0);
 }
@@ -281,6 +300,82 @@ void writeVolume(double fraction)
     std::snprintf(command, sizeof command, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %.3f 2>/dev/null",
                   std::clamp(fraction, 0.0, 1.0));
     std::system(command);
+}
+
+void writeMute(bool on)
+{
+    std::system((std::string("wpctl set-mute @DEFAULT_AUDIO_SINK@ ") + (on ? "1" : "0")
+                 + " 2>/dev/null")
+                        .c_str());
+}
+
+// The compositor's night light, which the services daemon answers for on the session bus:
+// whether this display can be warmed at all, and whether it is. False when the daemon is
+// not there, which is the card leaving the pill off its page rather than drawing one that
+// answers to nothing.
+bool readNightLight(bool &enabled)
+{
+    auto *bus = cutefish::base::dbus::Connection::session();
+    if (!bus)
+        return false;
+    const cutefish::base::dbus::Proxy lights(bus, "org.cutefish.Services",
+                                             "/org/cutefish/Services/NightLight",
+                                             "org.cutefish.Services.NightLight");
+    if (!lights.property<bool>("available").value_or(false))
+        return false;
+    enabled = lights.property<bool>("enabled").value_or(false);
+    return true;
+}
+
+void writeNightShift(bool on)
+{
+    auto *bus = cutefish::base::dbus::Connection::session();
+    if (!bus)
+        return;
+    const cutefish::base::dbus::Proxy lights(bus, "org.cutefish.Services",
+                                             "/org/cutefish/Services/NightLight",
+                                             "org.cutefish.Services.NightLight");
+    lights.call("setEnabled", on);
+}
+
+// The desktop's own do not disturb, which the shell answers for on the session bus and
+// announces when anything moves it. The card's quiet pill says what this says, so the
+// desktop's control centre and the island cannot disagree about whether anything is muted.
+bool readQuiet(bool &on)
+{
+    auto *bus = cutefish::base::dbus::Connection::session();
+    if (!bus)
+        return false;
+    const cutefish::base::dbus::Proxy centre(bus, "org.cutefish.Notification", "/Notification",
+                                             "org.cutefish.Notification");
+    const std::optional<bool> came = centre.property<bool>("doNotDisturb");
+    if (!came)
+        return false;
+    on = *came;
+    return true;
+}
+
+void writeQuiet(bool on)
+{
+    auto *bus = cutefish::base::dbus::Connection::session();
+    if (!bus)
+        return;
+    const cutefish::base::dbus::Proxy centre(bus, "org.cutefish.Notification", "/Notification",
+                                             "org.cutefish.Notification");
+    centre.call("setDoNotDisturb", on);
+}
+
+// A file the shelf holds, opened where it lives. The desktop's own file manager answers for
+// this on the session bus and takes the plain paths the history keeps, so the island does not
+// need a shell to say what it was asked to run.
+void openFile(const std::string &path)
+{
+    auto *bus = cutefish::base::dbus::Connection::session();
+    if (!bus || path.empty())
+        return;
+    const cutefish::base::dbus::Proxy files(bus, "org.cutefish.FileManager", "/FileManager",
+                                            "org.cutefish.FileManager");
+    files.call("openFiles", std::vector<std::string> {path});
 }
 
 // The keys' own light, which the firmware exports as an LED device. The driver decides
@@ -374,6 +469,15 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     m_follow = config.changed.connect([this](std::string) { applySettings(); });
 
     m_frame.onTimeout = [this] { tick(); };
+    m_beat.onTimeout = [this] { beat(); };
+    // One clock for both halves of the welcome: what is owed next depends on whether the
+    // band is stretched now, which is what the island itself keeps.
+    m_welcome.onTimeout = [this] {
+        if (m_welcoming)
+            endWelcome();
+        else
+            welcome();
+    };
     m_watch.onTimeout = [this] { watchMachine(); };
     followMedia();
 
@@ -392,14 +496,19 @@ IslandWindow::IslandWindow(NotchConfig &config, NotchService &service)
     // process that knows where its own files are.
     m_service.onOpenSettings = [this] { showSettings(); };
     m_service.onCheckUpdates = [this] { return checkForUpdates(); };
+    m_service.onWelcome = [this] { welcome(); };
 }
 
 IslandWindow::~IslandWindow()
 {
     m_frame.stop();
     m_dwell.stop();
+    m_beat.stop();
+    m_welcome.stop();
     m_watch.stop();
     m_follow.reset();
+    m_unlocked.reset();
+    m_session.reset();
     m_screens.reset();
     m_mediaChanged.reset();
     m_media.reset();
@@ -467,6 +576,47 @@ bool IslandWindow::open(const std::string &screenName)
         writeKeyboard(fraction);
         watchMachine();
     };
+    // The quick toggles. Two of them ask the machine, and the card reads the answer back
+    // on the same press; the companion is the island's own and goes through the settings,
+    // so the pill and the file cannot part ways.
+    m_view->onMute = [this] {
+        bool muted = false;
+        if (readVolume(muted) < 0)
+            return;
+        writeMute(!muted);
+        watchMachine();
+    };
+    m_view->onNightShift = [this] {
+        bool enabled = false;
+        if (!readNightLight(enabled))
+            return;
+        writeNightShift(!enabled);
+        watchMachine();
+    };
+    m_view->onEyes = [this](bool on) {
+        m_config.setEyes(on);
+        if (m_view)
+            m_view->setEyes(on);
+    };
+    // Do not disturb: the desktop's own switch where it has one, and the island's own
+    // otherwise. Quiet stops the band raising itself; the card the pointer asked for still
+    // opens, because that is what the pill says rather than a lock.
+    m_view->onQuiet = [this](bool on) {
+        bool now = false;
+        if (readQuiet(now))
+            writeQuiet(on);
+        if (on)
+            m_dwell.stop();
+    };
+    // A row of the shelf puts the thing back rather than what the card could show of it:
+    // words go on the clipboard whole, newlines and all, and a file or a picture is opened
+    // where it lives.
+    m_view->onClipPicked = [](const std::string &text, const std::string &path, bool file) {
+        if (file)
+            openFile(path);
+        else
+            cutefish::ui::Clipboard::setText(text);
+    };
     // The strip's gear asks for the island's own application. The card keeps none of the
     // switches: a band this short cannot hold a form.
     m_view->onSettings = [this] { showSettings(); };
@@ -486,6 +636,8 @@ bool IslandWindow::open(const std::string &screenName)
 
     setCardExtent(m_view->tab());
     followPrefs();
+    followFeatures();
+    m_view->setEyes(m_config.eyes());
     m_layout.setState(m_hidden ? IslandState::Rest : IslandState::Compact);
     m_layout.snap();
     reserveRoom(m_layout.box());
@@ -511,6 +663,18 @@ bool IslandWindow::open(const std::string &screenName)
             commit();
         });
     }
+
+    // The session coming back is the one thing the island answers with a word of its own.
+    // With no bus, or no logind behind it, the band simply keeps to itself: the welcome is
+    // something the island does when it hears, not something it waits on.
+    m_session = std::make_unique<SessionWatcher>(cutefish::base::dbus::Connection::session());
+    if (m_session->watch())
+        m_unlocked = m_session->unlocked.connect([this] { welcome(); });
+    // The island opening is the session starting, which is the other half of what the
+    // welcome answers. The pause is so it is a greeting rather than the first thing the
+    // desktop ever shows.
+    m_welcome.setSingleShot(true);
+    m_welcome.start(kWelcomeOnOpen);
     return true;
 }
 
@@ -524,6 +688,9 @@ void IslandWindow::reserveRoom(ui::SizeF box)
 {
     m_box = box;
     m_grace = kRoomGraceFrames;
+    // A room that changed is an island that moved: the same corner over a narrower room
+    // is not the same place, so the middle is asked for again once the configure lands.
+    m_aimed.reset();
     m_window->setMinimumSize(box);
     m_window->setMaximumSize(box);
     m_window->resize(box);
@@ -609,15 +776,41 @@ void IslandWindow::watchMachine()
 
     came.brightness = readBrightness();
     came.keyboard = readKeyboard();
-    came.volume = readVolume();
+    came.volume = readVolume(came.muted);
+    came.nightLight = readNightLight(came.nightShift);
+    came.hasQuiet = readQuiet(came.quiet);
     m_hasSample = true;
     m_view->setTelemetry(came);
+    // What the desktop's centre has said, taken whenever the file has been written to. The
+    // island has no door to ask through, only the file the centre keeps, so the stamp is
+    // what says whether there is anything new to read.
+    if (notificationHistoryChanged(m_noticeStamp))
+        m_view->setNotices(readNotifications(4));
+    // The shelf, both halves in one list and newest first: the page shows one half at a
+    // time and the row's own flag says which. Merged and sorted here rather than kept as
+    // two lists because a file copied under a list of words that have not moved is still
+    // something the open page has to hear about.
+    if (clipboardIndexChanged(m_clipStamp)) {
+        std::vector<Clip> all = readClips(8, false);
+        const std::vector<Clip> things = readClips(8, true);
+        all.insert(all.end(), things.begin(), things.end());
+        std::sort(all.begin(), all.end(), [](const Clip &a, const Clip &b) {
+            return a.agoSeconds < b.agoSeconds;
+        });
+        m_view->setClips(all);
+    }
+    // The desktop's switch is the one that counts where it exists, whichever way it moved:
+    // the control centre, the shell's own shortcut, or the pill on this very page.
+    if (came.hasQuiet && m_view->quiet() != came.quiet)
+        m_view->setQuiet(came.quiet);
 }
 
 void IslandWindow::pointerEntered()
 {
     if (m_hidden || !m_config.peek())
         return;
+    // Whoever is coming back is here now: the card outranks the greeting it came for.
+    endWelcome();
     // The dwell is the design's: passing through a corner is not a request. Hover
     // opens the whole card — there is no half-way look to come through.
     m_dwell.setSingleShot(true);
@@ -646,9 +839,61 @@ void IslandWindow::tapped()
 {
     if (m_hidden)
         return;
+    endWelcome();
     m_dwell.stop();
     m_pinned = m_layout.state() != IslandState::Expanded;
     setState(m_pinned ? IslandState::Expanded : IslandState::Compact);
+}
+
+// The band stretched sideways with the pair and a word in it. Nothing about it is taller
+// than the menu bar: it is the same band with room for one sentence, so it opens from the
+// middle and closes back the same way.
+void IslandWindow::welcome()
+{
+    if (!m_window || !m_view || m_hidden || !m_config.eyes())
+        return;
+    // Quiet is the pill's answer to the island raising itself, which is exactly what a
+    // greeting is. What the pointer asks for is still answered.
+    if (m_view->quiet())
+        return;
+    // A card the pointer is holding outranks a greeting, and a card being opened has no
+    // room for one anyway.
+    if (m_layout.state() == IslandState::Expanded)
+        return;
+    m_welcoming = true;
+    m_view->setWelcoming(true);
+    m_layout.setWelcome(true);
+    if (m_box != m_layout.box())
+        reserveRoom(m_layout.box());
+    commit();
+    m_beat.stop();
+    m_frame.start(kFrame);
+    m_welcome.setSingleShot(true);
+    m_welcome.start(kWelcomeHold);
+}
+
+void IslandWindow::endWelcome()
+{
+    m_welcome.stop();
+    if (!m_welcoming)
+        return;
+    m_welcoming = false;
+    if (m_view)
+        m_view->setWelcoming(false);
+    m_layout.setWelcome(false);
+    if (!m_window || m_box == m_layout.box())
+        return;
+    reserveRoom(m_layout.box());
+    commit();
+    m_frame.start(kFrame);
+}
+
+// The band's own clock once the springs have landed: the pair blinking, and nothing else.
+void IslandWindow::beat()
+{
+    if (!m_window || !m_view)
+        return;
+    m_view->advanceInk(kBeatSeconds);
 }
 
 void IslandWindow::applySettings()
@@ -666,9 +911,34 @@ void IslandWindow::applySettings()
         m_window->setInputTransparent(m_hidden);
     }
     followMedia();
+    // The companion is a setting like any other: turned off, the pair fades out of the
+    // band and the island stops drawing itself for them. The welcome goes with them,
+    // since it is the pair with a word next to it.
+    if (m_view)
+        m_view->setEyes(m_config.eyes());
+    if (!m_config.eyes())
+        endWelcome();
     // A hand edit of the file, or a change made over the bus, moves which pages the card
     // keeps: the island says what it does, so it reads from the same place.
     followPrefs();
+    followFeatures();
+}
+
+// What the island's own page is told about itself. The version is the one it was built
+// with, the rest is what the file and the compositor have actually agreed to this run: a
+// summary page that repeated the design's promises instead of the machine's answers would
+// be the card lying about itself.
+void IslandWindow::followFeatures()
+{
+    if (!m_view)
+        return;
+    Features came;
+    came.version = ISLE_NOTCH_VERSION;
+    came.concave = m_config.concave();
+    came.placed = m_placed;
+    came.bandHeight = bar::kHeight;
+    came.cornerRadius = double(m_config.cornerRadius());
+    m_view->setFeatures(came);
 }
 
 // Hands the card what the file holds. The view compares it, so a reload that changed
@@ -749,6 +1019,8 @@ void IslandWindow::setState(IslandState state)
 {
     if (m_layout.state() == state)
         return;
+    if (state == IslandState::Expanded)
+        endWelcome();
     // The card opens on the record, wherever the last look left it. Before the room
     // is asked for, because each page is a width of its own and the animation is
     // measured against the room it lands in.
@@ -776,8 +1048,11 @@ void IslandWindow::setState(IslandState state)
 void IslandWindow::tick()
 {
     const bool moving = m_layout.advance(kFrameSeconds);
-    if (!m_window)
+    if (!m_window) {
+        m_frame.stop();
+        m_beat.stop();
         return;
+    }
     // The ink has its own clock once it is on screen: the playhead and the bars
     // move whether or not the housing still is.
     if (m_view)
@@ -801,14 +1076,24 @@ void IslandWindow::tick()
     // A card with a track in it keeps drawing after the springs have landed, which
     // is the only way its playhead moves; a closed one stops at once.
     const IslandState now = m_layout.state();
-    // A card is the only thing that animates on its own: the playhead, the bars and
-    // the focus timer. The band is still, and stops drawing at once.
-    const bool live = now == IslandState::Expanded
-            && !m_hidden && m_media && m_media->current().playing;
-    if (moving || live)
+    // A card is the only thing that animates on its own: the playhead, the bars, the focus
+    // timer, and the strip's pill travelling to the page that was picked. The band is still,
+    // and stops drawing at once.
+    const bool live = now == IslandState::Expanded && !m_hidden
+            && ((m_media && m_media->current().playing) || (m_view && m_view->inkMoving()));
+    if (moving || live) {
+        m_beat.stop();
         return;
+    }
     m_frame.stop();
     m_window->setInputTransparent(m_hidden);
+    // The band is still, but the pair in it is not. They go on their own slower clock,
+    // which stops the moment there is nothing left to move: a card, or an island turned
+    // off, costs no frames at all.
+    if (m_view && m_view->eyesAwake() && !m_hidden)
+        m_beat.start(kBeat);
+    else
+        m_beat.stop();
 }
 
 void IslandWindow::commit()
@@ -847,10 +1132,23 @@ void IslandWindow::commit()
             || std::abs(here->y - at.y) > 1.0;
     const bool moved = here && (!m_seen
             || std::abs(here->x - m_seen->x) > 1.0 || std::abs(here->y - m_seen->y) > 1.0);
-    if (astray && (moved || !m_asked)) {
+    // Handing the room back keeps the window's corner where it was and takes the width
+    // from the inside, so the band that closes is centred in a room no longer over the
+    // screen's middle. The corner tells nothing about that: the target does. So an ask is
+    // owed again once the room has landed, which is what stops a closed island resting to
+    // one side of the notch.
+    const bool landed = m_box.width == room.width && m_box.height == room.height;
+    const bool owed = !m_aimed || std::abs(m_aimed->x - at.x) > 1.0 || std::abs(m_aimed->y - at.y) > 1.0;
+    if (astray && (moved || !m_asked || (landed && owed))) {
         m_asked = true;
         m_seen = here;
+        m_aimed = landed ? std::optional<ui::PointF>(at) : std::nullopt;
+        const bool was = m_placed;
         m_placed = m_window->setScreenPosition(at);
+        // The summary page says whether the display took the island's geometry, so the
+        // answer has to reach it the moment it changes rather than at the next reload.
+        if (m_placed != was)
+            followFeatures();
     }
 }
 

@@ -12,19 +12,27 @@ namespace cutefish::isle {
 // gives them for each theme. A page that named its greys at each use site would have to
 // be read twice to find out what it looks like in the other appearance.
 enum class SettingsColor : uint16_t {
-    // The sidebar's material, which sits under the row it has picked.
-    SidebarBackground = uint16_t(cutefish::ui::ColorId::ApplicationFirst),
-    SidebarItemCurrent,
-    SidebarItemHovered,
     // The page behind the cards, and the card itself with its hairline.
-    PageBackground,
+    PageBackground = uint16_t(cutefish::ui::ColorId::ApplicationFirst),
     CardBackground,
     CardEdge,
-    // The island mark's plate in the sidebar, and the text on it.
+    // The card across the top of a group, which stands a little higher than the rows.
+    BannerBackground,
+    BannerEdge,
+    // The island mark's badge in the bar, its ink, and the glass it is cut from.
     BrandPlate,
     BrandPlateInk,
-    // The pill a read-only row's answer sits in.
+    BrandPlateEdge,
+    // The pill a read-only row's answer sits in, and the pills in the bar.
     ReadingBackground,
+    // The dot in the bar's state pill: lit when an island answers, dull when none does.
+    StatusOn,
+    StatusIdle,
+    // The banner's picture of the screen, and of the island along its top edge.
+    PreviewScreen,
+    PreviewEdge,
+    PreviewBand,
+    PreviewRim,
 };
 
 void addSettingsColors(cutefish::ui::ColorMixer &mixer, const cutefish::ui::Theme &theme);

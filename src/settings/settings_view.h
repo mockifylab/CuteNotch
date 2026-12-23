@@ -6,12 +6,14 @@
 #include <string>
 #include <vector>
 
+#include "core/update_checker.h"
 #include "ui/color_mixer.h"
 #include "ui/view.h"
 
 namespace cutefish::ui {
 class Button;
 class Label;
+class SegmentedControl;
 class Slider;
 class Switch;
 class TextField;
@@ -20,9 +22,9 @@ class WindowHeader;
 
 namespace cutefish::isle {
 
-// Which group of rows the sidebar has picked. Four, because that is what the island
-// has to say about itself: what it is for, what it holds, where it looks for a newer
-// one, and what it is.
+// Which group of cards the top switcher has picked. Four, because that is what the
+// island has to say about itself: what it does, what it holds, where it looks for a
+// newer one, and what it is.
 enum class Section {
     Island,
     Modules,
@@ -46,10 +48,18 @@ struct IslandState
     bool peek = true;
     bool indicator = true;
     bool shelf = true;
+    // The companion the band wears while nothing is up, and the shoulders it is cut with.
+    bool eyes = true;
+    bool concave = true;
     int shelfDays = 7;
+    // How round the housing is, which is the one shape the page does offer: it changes
+    // how the island looks, not how much of the top edge there is of it.
+    int cornerRadius = 22;
     // The band's height, which is the menu bar's own and nothing the page decides.
     int height = 34;
-    std::string version = "0.1.0";
+    // What the island says it is, which is the build's own version unless a page is being
+    // drawn with some other story in it.
+    std::string version {kVersion};
     std::string updateRepo;
     // The line under the check: what the island's release was found to be, or why it
     // could not be said. Empty until someone asks.
@@ -57,30 +67,29 @@ struct IslandState
     bool checking = false;
 };
 
-// The settings application's page: its sidebar along the left and the rows of the group
-// the sidebar picked, on cards the desktop's own colours fill.
+// The settings application's page: one bar across the top that carries the window's
+// buttons, the island's name, the switcher between the four groups and the island's own
+// state, and below it a banner of what the group is for over the cards of its rows.
 //
-// The controls are the toolkit's — the same switch, slider and field every other
-// Cutefish app uses — so the page takes the appearance the session has, light or dark,
-// without holding colours of its own. What is drawn here is the furniture around them:
-// the sidebar's selection, the cards, the hairlines between rows, and the words.
-// The window's whole content: its own bar of window buttons across the top, the sidebar
-// down its left, and the rows of whichever group the sidebar picked.
+// The controls are the toolkit's — the same switch, slider, field and segmented control
+// every other Cutefish app uses — so the page takes the appearance the session has, light
+// or dark, without holding colours of its own. What is drawn here is the furniture around
+// them: the cards, the hairlines between rows, the pills in the bar, and the words.
 class SettingsView : public ui::View
 {
 public:
-    // The strip the window's own buttons sit in, drawn over the top of this page, and
-    // the room the brand keeps from them.
-    static constexpr double kHeaderHeight = 48;
-    static constexpr double kBrandInset = 16;
-    static constexpr double kSidebarWidth = 216;
-    static constexpr double kWidth = 780;
+    // The strip the window's buttons, the name, the switcher and the state share, drawn
+    // over the top of this page.
+    static constexpr double kHeaderHeight = 58;
     // The page's own margins, the room its cards keep from each other, and the corners
     // they are drawn with.
-    static constexpr double kMargin = 24;
-    static constexpr double kCardGap = 18;
-    static constexpr double kCardRadius = 12;
-    static constexpr double kItemHeight = 32;
+    static constexpr double kMargin = 22;
+    static constexpr double kCardGap = 16;
+    static constexpr double kCardRadius = 14;
+    static constexpr double kBannerHeight = 130;
+    static constexpr double kWidth = 880;
+    // The four groups, which is how many banners and how many cards the page holds.
+    static constexpr size_t kSectionCount = 4;
 
     SettingsView();
 
@@ -106,18 +115,15 @@ public:
 protected:
     void layout() override;
     void paint(ui::Painter &painter) override;
+    // The page takes the pointer so its controls are reachable, and handles nothing with it:
+    // a press always lands on the switch, the rail or the button under the cursor.
     bool acceptsPointer() const override { return true; }
-    void pointerPress(const ui::PointerEvent &event) override;
-    void pointerMove(const ui::PointerEvent &event) override;
-    void pointerLeave() override;
 
 private:
     // One line of a card: its words at the left, the control that answers for them at
-    // the right, and which of the section's cards it belongs to. A row with no control
-    // only says something, which is what a read-out is.
+    // the right. A row with no control only says something, which is what a read-out is.
     struct Row
     {
-        Section section = Section::Island;
         size_t card = 0;
         // What the notch calls this setting, empty for a row that holds nothing.
         std::string name;
@@ -127,62 +133,107 @@ private:
         ui::Slider *level = nullptr;
         ui::TextField *field = nullptr;
         ui::Label *reading = nullptr;
-        // The words said under the card this row ends, about the card as a whole.
+        // The pair that moves a number one bound at a time, for a setting with few
+        // enough values that dragging a rail over them is the slower way to choose.
+        ui::Button *less = nullptr;
+        ui::Button *more = nullptr;
+        ui::RectF box;
+    };
+    // One card of the group shown: its name over its rows, and the words said under it
+    // about the card as a whole.
+    struct Card
+    {
+        Section section = Section::Island;
+        // Which of the two columns the card sits in.
+        int column = 0;
+        ui::Label *heading = nullptr;
         ui::Label *caption = nullptr;
         ui::RectF box;
     };
-    // One card of the section shown, which is the rows it holds and the room its
-    // caption took under it.
-    struct Group
+    // The full-width card over the rows: what the group is for, and a picture of the
+    // island drawn from the same state the rows are.
+    struct Banner
     {
-        ui::RectF box;
+        ui::Label *title = nullptr;
+        ui::Label *note = nullptr;
     };
 
     ui::Label *putText(const std::string &text, double size, int weight, ui::ColorRecipe ink,
                        bool wrap = false);
-    // A row's parts, made once and then filled in by sync().
-    Row &addRow(Section section, size_t card, const std::string &name, const std::string &title,
+    // A card of the group, with its name, in the column given.
+    size_t addCard(Section section, int column, const std::string &heading);
+    // A card's own words, said under it once its rows are drawn.
+    void setCaption(size_t card, const std::string &words);
+    // One row's parts, made once and then filled in by sync().
+    Row &addRow(size_t card, const std::string &name, const std::string &title,
                 const std::string &footnote = {});
     // The switch a row's setting answers for, said back to whoever owns the island.
     void makeToggle(Row &row);
+    // The read-out a row's answer sits in, right aligned: a height the page only reports,
+    // or the number a stepper is moving.
+    ui::Label *makeReading(Row &row, const std::string &words);
+    // A number the row moves one step at a time, between the bounds the notch itself keeps.
+    // The value is read out of the state the island last reported, so a write that was
+    // turned down cannot drift the row away from the truth.
+    void makeStepper(Row &row, int IslandState::*member, int least, int most);
     void buildIsland();
     void buildModules();
     void buildUpdates();
     void buildAbout();
-    // Which rows the section shown has, and the cards they fall into.
+    // Which rows the group shown has, and the cards they fall into.
     void place();
+    // One row's control, at its right hand end, with the words kept clear of it.
+    void placeControl(Row &row, double inside);
     void sync();
-    ui::RectF sidebarItemRect(size_t index) const;
-    size_t sidebarItemAt(const ui::PointF &where) const;
+    // The island's own silhouette, drawn from the state the rows are set from, in the
+    // banner's right hand side.
+    void drawPreview(ui::Painter &painter, const ui::RectF &screen);
 
     IslandState m_state;
     Section m_section = Section::Island;
-    size_t m_hovered = size_t(-1);
 
     // A deque, not a vector: the builders hold a row's reference while they add the next
     // one, and a row must stay where it was put.
     std::deque<Row> m_rows;
-    std::vector<Group> m_groups;
+    std::deque<Card> m_cards;
+    // The eight cards, named for what they hold, because the buttons that live in a card
+    // rather than on a row — the check, the start — have to find the box they belong to, and
+    // a page that counted on their order instead of saying it is a page that moves a button
+    // onto the wrong card when somebody adds one.
+    size_t m_sight = 0;
+    size_t m_shape = 0;
+    size_t m_pages = 0;
+    size_t m_held = 0;
+    size_t m_where = 0;
+    size_t m_answer = 0;
+    size_t m_build = 0;
+    size_t m_running = 0;
+    // The read-outs whose words come from what the island says rather than from a control.
+    ui::Label *m_bandWords = nullptr;
+    ui::Label *m_versionWords = nullptr;
+    ui::Label *m_licenseWords = nullptr;
+    ui::Label *m_releaseWords = nullptr;
+    ui::Label *m_runningWords = nullptr;
+    Banner m_banners[kSectionCount];
     // The window's buttons, over the top of the page rather than in a band of their own.
     ui::WindowHeader *m_bar = nullptr;
-    ui::Label *m_title = nullptr;
-    ui::Label *m_subtitle = nullptr;
+    // The switcher between the four groups, with its plate sliding from one to the next.
+    ui::SegmentedControl *m_tabs = nullptr;
+    // The bar's own words: what the application is, which build of it this is, and whether
+    // the island is up.
+    ui::Label *m_brand = nullptr;
+    ui::Label *m_version = nullptr;
+    ui::Label *m_status = nullptr;
     ui::Button *m_check = nullptr;
     ui::Button *m_start = nullptr;
     ui::TextField *m_repo = nullptr;
     // What the island's release was found to be, said under the check.
     ui::Label *m_updateLine = nullptr;
-    // The sidebar's doors: their marks, and the words beside them.
-    std::vector<ui::Label *> m_doors;
-    ui::Label *m_brand = nullptr;
-    ui::Label *m_release = nullptr;
-    // The About page's own words, which are not rows.
-    ui::Label *m_aboutTitle = nullptr;
-    ui::Label *m_aboutVersion = nullptr;
-    ui::Label *m_aboutState = nullptr;
-    ui::Label *m_aboutLicense = nullptr;
-    // Where its plate is, said by place() and painted from there.
-    ui::RectF m_aboutPlate;
+    // The plates the bar draws under its words, and the badge the island's mark sits in.
+    ui::RectF m_versionPill;
+    ui::RectF m_statusPill;
+    ui::RectF m_badge;
+    ui::RectF m_banner[kSectionCount];
 };
 
 } // namespace cutefish::isle

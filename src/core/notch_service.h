@@ -57,6 +57,9 @@ public:
     // The window answers them; with nobody to answer, asking simply fails.
     std::function<void()> onOpenSettings;
     std::function<bool()> onCheckUpdates;
+    // The welcome, asked for from outside: what the lock screen's own unlock does on the
+    // bus, and what a test can do without one.
+    std::function<void()> onWelcome;
 
 private:
     // One setting, in the three places it appears: the property, the setter, and

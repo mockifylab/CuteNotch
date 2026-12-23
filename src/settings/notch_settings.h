@@ -32,10 +32,11 @@ namespace cutefish::isle {
 class NotchSettings
 {
 public:
-    // The settings a page of rows is made of, in the order a page shows them. The
-    // island's shape, its width and its corner are deliberately absent: how much of
-    // the top edge the notch takes is the island's own business, and a page that
-    // offered it would be a page that resizes the screen's furniture.
+    // The settings a page of rows is made of, in the order a page shows them. How much
+    // of the top edge the notch takes and how wide it opens are deliberately absent: that
+    // is the island's own business, and a page that offered it would be a page that
+    // resizes the screen's furniture. The corner is here, because rounding the housing is
+    // how it looks rather than how much there is of it.
     static const std::vector<const char *> &switchNames();
     static const std::vector<const char *> &numberNames();
     static const std::vector<const char *> &textNames();

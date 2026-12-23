@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "core/metrics.h"
+#include "core/simple_json.h"
 #include "ui/event.h"
 #include "ui/label.h"
 #include "ui/painter.h"
@@ -178,16 +179,18 @@ struct TabSpec {
 };
 
 // The tabs the strip shows, in the order the design puts them along the card's top
-// edge. The island's own settings are not among them: the gear at the strip's end opens
-// them, and the page it comes to has the same room the rest of them do.
+// edge. The island's settings are not among them: the gear at the strip's end opens the
+// application instead. Its summary is, at the far end of the row, because a page that
+// says what the island has up and running has to be reachable from the island itself.
 constexpr TabSpec kTabs[] = {
         {Tab::Music, Glyph::MusicNote, "Music"},
         {Tab::Focus, Glyph::Stopwatch, "Focus"},
-        {Tab::Reminders, Glyph::CheckSquare, "Reminders"},
+        {Tab::Notifications, Glyph::Bell, "Notifications"},
         {Tab::Shelf, Glyph::TrayDown, "Shelf"},
         {Tab::Calendar, Glyph::Calendar, "Calendar"},
         {Tab::Controls, Glyph::Sliders, "Controls"},
         {Tab::System, Glyph::Gauge, "System"},
+        {Tab::Overview, Glyph::Island, "Overview"},
 };
 
 
@@ -213,16 +216,29 @@ std::string clockOf(double seconds)
     return buf;
 }
 
-// What the machine holds against what it has, as one reading: "8.4 / 15.6 GB". The held
-// side keeps a decimal, because it moves; the total drops one when it has none to say.
-std::string memReading(double used, double total)
+// A number with as many decimals as it needs and no more: the memory card says "9.8" and
+// "16", because the held side moves and the total does not.
+std::string fmtDouble(double value, int places)
 {
-    const double gb = 1024.0 * 1024.0 * 1024.0;
-    if (used <= 0 || total <= 0)
-        return "--";
-    char buf[48];
-    std::snprintf(buf, sizeof buf, "%.1f / %.0f GB", used / gb, total / gb);
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.*f", places, value);
     return buf;
+}
+
+// How long ago, in the size of the unit a person reads at a glance. The centre's file holds
+// a wall-clock stamp, which says nothing on a card; this says the same thing in three
+// characters most of the time.
+std::string agoText(double seconds)
+{
+    if (seconds < 60.0)
+        return "now";
+    if (seconds < 3600.0)
+        return std::to_string(int(seconds / 60.0)) + "m";
+    if (seconds < 86400.0)
+        return std::to_string(int(seconds / 3600.0)) + "h";
+    if (seconds < 86400.0 * 7.0)
+        return std::to_string(int(seconds / 86400.0)) + "d";
+    return std::to_string(int(seconds / (86400.0 * 7.0))) + "w";
 }
 
 // A rate out of /proc, which counts bytes rather than anything a person reads. Below a
@@ -301,6 +317,9 @@ IslandView::IslandView()
 void IslandView::setShape(const IslandShape &shape)
 {
     m_shape = shape;
+    // A card came up, or went back: the pair steps out of the way on the same clock the
+    // housing moves on, so the two read as one decision rather than two.
+    m_eyes.setYielded(!onBand());
     setGeometry({0, 0, shape.size.width, shape.size.height});
     build();
     requestPaint();
@@ -323,6 +342,21 @@ void IslandView::advanceInk(double seconds)
         m_beats += seconds;
     if (m_running) {
         tickFocus(seconds);
+        build();
+    }
+    // The pair keeps its own beat, which is the only thing moving on a band at rest. What
+    // they do is drawn, not built, except for the z a sleeping pair lets go of — that is
+    // text, and text goes through the pool like everything else.
+    m_eyes.setPlaying(m_media.valid && m_media.playing);
+    const bool moved = m_eyes.advance(seconds);
+    if (moved && !showsCard() && m_eyes.look().floating)
+        build();
+    // The pill travels on the ink's clock rather than the springs': a page picked on a card
+    // that has already landed has nothing else moving, and the slide is the answer to the
+    // pick. It is rebuilt rather than nudged, because the row it travels over is measured
+    // again every frame.
+    if (m_pill < 1.0) {
+        m_pill = std::min(1.0, m_pill + seconds * 1000.0 / double(motion::kPillSlideMs));
         build();
     }
     requestPaint();
@@ -354,16 +388,89 @@ void IslandView::setTelemetry(const Telemetry &came)
             && came.battery == m_telemetry.battery && came.charging == m_telemetry.charging
             && came.network == m_telemetry.network && came.netDown == m_telemetry.netDown
             && came.netUp == m_telemetry.netUp && came.brightness == m_telemetry.brightness
-            && came.keyboard == m_telemetry.keyboard && came.volume == m_telemetry.volume;
+            && came.keyboard == m_telemetry.keyboard && came.volume == m_telemetry.volume
+            // The quick toggles read these, so a mute the card has been asked to make is a
+            // page that has to be drawn again.
+            && came.muted == m_telemetry.muted && came.nightLight == m_telemetry.nightLight
+            && came.nightShift == m_telemetry.nightShift
+            && came.quiet == m_telemetry.quiet && came.hasQuiet == m_telemetry.hasQuiet;
     if (same)
         return;
     m_telemetry = came;
+    // The history is the sparkline, so it is kept one reading per reading and holds about
+    // what the machine reports every couple of seconds for half a minute.
+    m_cpu.push_back(std::clamp(came.cpu, 0.0, 1.0));
+    if (m_cpu.size() > 40)
+        m_cpu.erase(m_cpu.begin());
     // A reading is only ink where a page shows it, and the network's speed moves every
     // second the machine is awake: a band asked to repaint for that is a card that never
     // stops drawing. Opening the card builds the page from what is held anyway.
     if (!showsCard())
         return;
     if (m_tab == Tab::System || m_tab == Tab::Controls)
+        build();
+    requestPaint();
+}
+
+// What the island is set to, as the shell and the file say it. Only the summary page
+// reads it, so the rest of the card is left alone when a switch moves.
+void IslandView::setFeatures(const Features &came)
+{
+    const bool same = came.version == m_features.version && came.concave == m_features.concave
+            && came.placed == m_features.placed
+            && came.bandHeight == m_features.bandHeight
+            && came.cornerRadius == m_features.cornerRadius;
+    if (same)
+        return;
+    m_features = came;
+    if (showsCard() && m_tab == Tab::Overview)
+        build();
+    requestPaint();
+}
+
+// The centre's list, which the window reads and the page only shows. Nothing about it moves
+// but the list itself, so the comparison is of what the page can draw: how many, and the
+// newest one's words.
+void IslandView::setNotices(const std::vector<Notice> &came)
+{
+    const bool same = came.size() == m_notices.size()
+            && (came.empty()
+                || (came.front().title == m_notices.front().title
+                    && came.front().body == m_notices.front().body));
+    if (same)
+        return;
+    m_notices = came;
+    if (showsCard() && m_tab == Tab::Notifications)
+        build();
+    requestPaint();
+}
+
+// The shelf's history. The rows carry their own age, which moves whether or not anything new
+// was copied, so the list is compared on what a person reads rather than on the stamps.
+void IslandView::setClips(const std::vector<Clip> &came)
+{
+    if (came.size() == m_clips.size()
+            && (came.empty() || came.front().text == m_clips.front().text))
+        return;
+    m_clips = came;
+    // A picture the list no longer holds is not coming back, and the shelf only ever
+    // shows a handful, so the decoded ones are cut to what is still there.
+    std::erase_if(m_thumbs, [&](const auto &one) {
+        return !std::any_of(came.begin(), came.end(),
+                            [&](const Clip &clip) { return clip.path == one.first; });
+    });
+    if (showsCard() && m_tab == Tab::Shelf)
+        build();
+    requestPaint();
+}
+
+void IslandView::setShelfSegment(int which)
+{
+    const int wanted = which == 1 ? 1 : 0;
+    if (m_shelfSegment == wanted)
+        return;
+    m_shelfSegment = wanted;
+    if (showsCard() && m_tab == Tab::Shelf)
         build();
     requestPaint();
 }
@@ -427,6 +534,13 @@ bool IslandView::showsCard() const
     // The band is the menu bar's height and nothing more; anything taller is the
     // card, however far the springs have got on the way out.
     return m_shape.size.height > bar::kHeight + 1.0;
+}
+
+bool IslandView::onBand() const
+{
+    // The band rather than either of the shapes the island takes besides it: the card
+    // is taller, the tab a great deal shorter, and the pair belongs to neither.
+    return !showsCard() && m_shape.size.height >= bar::kHeight - 0.5;
 }
 
 ui::RectF IslandView::body() const
@@ -587,7 +701,11 @@ void IslandView::build()
     m_taken = 0;
 
     if (!showsCard() || eased(m_content) < 0.02) {
-        // The band is the screen's notch and nothing else: no clock, no marks.
+        // The band is the screen's notch and nothing else: no clock, no marks. The
+        // welcome is the exception, because a welcome is the band with a word in it, and
+        // a z is the band saying the machine has been left alone.
+        if (!showsCard())
+            buildBand();
         for (size_t i = m_taken; i < m_pool.size(); ++i)
             m_pool[i]->setVisible(false);
         return;
@@ -601,8 +719,8 @@ void IslandView::build()
     case Tab::Focus:
         buildFocus();
         break;
-    case Tab::Reminders:
-        buildReminders();
+    case Tab::Notifications:
+        buildNotices();
         break;
     case Tab::Shelf:
         buildShelf();
@@ -616,32 +734,61 @@ void IslandView::build()
     case Tab::System:
         buildSystem();
         break;
+    case Tab::Overview:
+        buildOverview();
+        break;
     }
 
     for (size_t i = m_taken; i < m_pool.size(); ++i)
         m_pool[i]->setVisible(false);
 }
 
+namespace {
+
+// Ease out hard at the start and soft at the end, which is what a thing that arrives
+// rather than drifts looks like. The pill uses it; the housing has its springs.
+double outCubic(double t)
+{
+    const double x = 1.0 - std::clamp(t, 0.0, 1.0);
+    return 1.0 - x * x * x;
+}
+
+double held(double from, double to, double at)
+{
+    return from + (to - from) * at;
+}
+
+} // namespace
+
+// The strip: the row of tiles the card's pages are picked from, and the machine's own
+// cluster at its right hand end. Both are struck at the card's measure rather than the
+// page's, and the row gives up parts of itself rather than running off the card.
 void IslandView::buildStrip()
 {
     const ui::RectF here = grownBox(body());
-    // The row's own measure, which no page changes: the tiles and the cluster keep their
-    // size and their gaps when the card's sides move.
     const double s = stripScale();
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
     const double mid = here.y + card::kStripHeight * s * 0.5;
     const double pill = card::kPillHeight * s;
     const double icon = card::kIconSize * s;
+    const double gap = card::kTabGap * s;
+    const double tall = card::kTileRadius * s;
+    const double left = here.x + card::kInset * s;
+    const double edge = here.right() - card::kInset * s;
 
     // Every tab is a tile of its own, as the reference has them: the same horizontal
     // box with real rounded corners, the icon sitting in the middle of it, and the one
     // the page is on opening wider so it can carry its word too. Same corners on both,
     // so the row reads as one pill at two lengths rather than as circles next to a
     // stadium.
-    const double gap = card::kTabGap * s;
-    const double tall = card::kTileRadius * s;
-    double at = here.x + card::kInset * s;
+    struct Tile {
+        const TabSpec *spec;
+        double width;
+        ui::Label *word;
+    };
+    std::vector<Tile> tiles;
+    double row = 0;
     for (const TabSpec &one : kTabs) {
         // A page the island's own switches turned off has no tile. Not dimmed, not
         // there: a control that answers to nothing is the card lying about itself.
@@ -650,70 +797,274 @@ void IslandView::buildStrip()
             continue;
         const bool picked = one.tab == m_tab;
         double width = card::kTileWidth * s;
-        double text = 0;
         ui::Label *word = nullptr;
         if (picked) {
-            const ui::RectF probe {at, mid - pill / 2.0, 4, pill};
-            word = put(one.name, probe, card::kPillLabelSize * s, 600,
+            word = put(one.name, {left, mid - pill / 2.0, 4, pill}, card::kPillLabelSize * s, 600,
                        lit.withAlpha(0.98 * came));
             // Measured where it will be drawn, at the size it is drawn at: the tile
             // is as wide as the word it holds and nothing more.
-            text = word->sizeHint().width;
-            width = card::kPillPad * s * 2 + icon + card::kPillIconGap * s + text;
+            width = card::kPillPad * s * 2 + icon + card::kPillIconGap * s + word->sizeHint().width;
         }
+        tiles.push_back({&one, width, word});
+        row += width + gap;
+    }
+    if (!tiles.empty())
+        row -= gap;
+
+    // The machine's end of the row, measured before any of it is placed: the hour and the
+    // day are words of their own width, so the only honest number is the one the face gives.
+    ui::Label *hour = nullptr;
+    if (!m_clock.empty()) {
+        hour = put(m_clock, {0, 0, 4, pill}, card::kTimeSize * s, 600, lit.withAlpha(0.95 * came),
+                   false, true);
+    }
+    ui::Label *day = nullptr;
+    if (!m_day.empty()) {
+        day = put(m_day, {0, 0, 4, pill}, card::kDateSize * s, 500, lit.withAlpha(0.5 * came),
+                  false, true);
+    }
+    const double cgap = card::kClusterGap * s;
+    const double bars = card::kMeterBars;
+    const double meterW = card::kMeterWidth * s;
+    double cluster = card::kGearSize * s + cgap + meterW;
+    if (hour)
+        cluster += hour->sizeHint().width + cgap;
+    if (day)
+        cluster += day->sizeHint().width + cgap;
+
+    // A row too long for the card gives up its least useful parts, in this order: the day,
+    // which the hour already names closely enough; the record's bars, which the record's
+    // own page carries in full; and last the word in the tile the page is on, which is the
+    // one thing in the strip that says where you are. The tiles themselves never shrink —
+    // eight of them are the pages, and a page with no door is a page turned off.
+    bool holdsDay = day != nullptr;
+    bool holdsBars = true;
+    bool showsWord = false;
+    for (const Tile &one : tiles)
+        showsWord = showsWord || one.word != nullptr;
+    const double across = std::max(0.0, edge - left);
+    double wordExtra = 0;
+    for (const Tile &one : tiles)
+        if (one.word)
+            wordExtra = std::max(wordExtra, one.width - card::kTileWidth * s);
+    if (row + cluster > across && holdsDay) {
+        holdsDay = false;
+        cluster -= day->sizeHint().width + cgap;
+    }
+    if (row + cluster > across && holdsBars) {
+        holdsBars = false;
+        cluster -= meterW;
+    }
+    if (row + cluster > across && showsWord) {
+        showsWord = false;
+        row -= wordExtra;
+    }
+
+    double at = left;
+    ui::RectF picked;
+    for (Tile &one : tiles) {
+        const bool active = one.spec->tab == m_tab;
+        const double width = active && showsWord ? one.width : card::kTileWidth * s;
+        const double text = active && showsWord && one.word ? one.word->sizeHint().width : 0;
         const ui::RectF slot {at, mid - pill / 2.0, width, pill};
         m_tabs.push_back(slot);
-        m_shown.push_back(one.tab);
+        m_shown.push_back(one.spec->tab);
         pressable(slot, Pressed::Tab, int(m_tabs.size() - 1));
-        panel(slot, tall, lit.withAlpha((picked ? card::kActivePill : card::kTileFill) * came));
-        const double signX = slot.x + (width - icon) / 2;
-        const double drawn = signX - (picked ? (icon + card::kPillIconGap * s + text) / 2 : 0);
-        mark(one.glyph, {drawn, mid - icon / 2, icon, icon},
-             lit.withAlpha((picked ? 0.98 : 0.72) * came), picked ? 1.7 : 1.6);
-        if (word)
-            word->setGeometry({drawn + icon + card::kPillIconGap * s, mid - pill / 2.0, text, pill});
+        // The tiles that are not the page's own are filled where they stand. The page's own
+        // fill is the pill, drawn once the row exists so it can be seen travelling over the
+        // tiles it has left rather than blinking out on the new one.
+        if (!active)
+            panel(slot, tall, lit.withAlpha(card::kTileFill * came));
+        if (active)
+            picked = slot;
+        const double drawn = slot.x + (width - icon - card::kPillIconGap * s - text) / 2.0;
+        mark(one.spec->glyph, {drawn, mid - icon / 2, icon, icon},
+             lit.withAlpha((active ? 0.98 : 0.72) * came), active ? 1.7 : 1.6);
+        if (one.word) {
+            if (active && showsWord)
+                one.word->setGeometry({drawn + icon + card::kPillIconGap * s, mid - pill / 2.0, text,
+                                       pill});
+            else
+                one.word->setVisible(false);
+        }
         at += width + gap;
     }
 
-    // The machine's own state, running back from the card's right edge: the bars,
-    // the assistant's spark, the day, the hour and the gear.
-    double right = here.right() - card::kInset * s;
+    // The pill, aimed at the tile the page is on and travelling there from wherever it
+    // stood. Its ends are shares of the strip's width, so a card whose sides move mid-flight
+    // carries the pill along with them instead of leaving it where the old measure put it.
+    if (picked.width > 0) {
+        const double to = (picked.x - here.x) / here.width;
+        const double wide = picked.width / here.width;
+        if (!m_pillSeen || m_pillTab != m_tab) {
+            const double t = outCubic(m_pill);
+            m_pillFrom = m_pillSeen ? held(m_pillFrom, m_pillTo, t) : to;
+            m_pillWideFrom = m_pillSeen ? held(m_pillWideFrom, m_pillWideTo, t) : wide;
+            m_pill = 0;
+        }
+        m_pillTo = to;
+        m_pillWideTo = wide;
+        m_pillTab = m_tab;
+        m_pillSeen = true;
+        const double t = outCubic(m_pill);
+        const double x = here.x + held(m_pillFrom, m_pillTo, t) * here.width;
+        panel({x, mid - pill / 2.0, held(m_pillWideFrom, m_pillWideTo, t) * here.width, pill}, tall,
+              lit.withAlpha(card::kActivePill * came));
+    }
+
+    // The machine's own state, running back from the card's right edge: the gear, the
+    // hour, the day and the record's bars.
+    double right = edge;
     const ui::RectF gear {right - card::kGearSize * s, mid - card::kGearSize * s / 2,
                           card::kGearSize * s, card::kGearSize * s};
     pressable(gear, Pressed::Cluster, 0);
     mark(Glyph::Gear, gear, lit.withAlpha(0.55 * came), 1.5);
-    right -= card::kGearSize * s + card::kClusterGap * s;
+    right -= card::kGearSize * s + cgap;
 
-    if (!m_clock.empty()) {
-        ui::RectF probe {0, 0, 4, pill};
-        ui::Label *hour = put(m_clock, probe, card::kTimeSize * s, 600,
-                              lit.withAlpha(0.95 * came), false, true);
+    if (hour) {
         const double wide = hour->sizeHint().width;
         hour->setGeometry({right - wide, mid - pill / 2.0, wide, pill});
-        right -= wide + card::kClusterGap * s;
+        right -= wide + cgap;
     }
-    if (!m_day.empty()) {
-        ui::RectF probe {0, 0, 4, pill};
-        ui::Label *day = put(m_day, probe, card::kDateSize * s, 500,
-                             lit.withAlpha(0.5 * came), false, true);
+    if (holdsDay && day) {
         const double wide = day->sizeHint().width;
         day->setGeometry({right - wide, mid - pill / 2.0, wide, pill});
-        right -= wide + card::kClusterGap * s;
+        right -= wide + cgap;
+    } else if (day) {
+        day->setVisible(false);
     }
 
     // The equaliser, which is the record's own shape rather than a beating clock:
     // four bars out of the wave, spread along it. Nothing of the assistant's sits in the
     // strip: the star was the only mark there that did not say something about the
     // machine or the record, and it crowded the day it stood beside.
-    const double meterW = card::kMeterWidth * s;
+    if (!holdsBars)
+        return;
     const double meterH = card::kMeterHeight * s;
     const ui::RectF meter {right - meterW, mid - meterH / 2, meterW, meterH};
-    const double bars = card::kMeterBars;
     const double thick = std::max(1.0, meterW / (bars * 2.4));
     for (int i = 0; i < int(bars); ++i) {
-        const double tall = meterH * barAt(i, int(bars));
-        panel({meter.x + i * (meterW / bars), meter.bottom() - tall, thick, tall}, thick / 2,
+        const double high = meterH * barAt(i, int(bars));
+        panel({meter.x + i * (meterW / bars), meter.bottom() - high, thick, high}, thick / 2,
               lit.withAlpha(0.85 * came));
+    }
+}
+
+void IslandView::setEyes(bool on)
+{
+    if (m_eyes.enabled() == on)
+        return;
+    m_eyes.setEnabled(on);
+    requestPaint();
+}
+
+bool IslandView::eyesAwake() const
+{
+    // Off, or faded out from under a card that has not gone back yet, and there is
+    // nothing left to move. The tab is not a band: it is six pixels tall, and a pair
+    // of eyes ten tall has nowhere to sit.
+    return m_eyes.enabled() && onBand();
+}
+
+void IslandView::setWelcoming(bool on)
+{
+    if (m_welcome == on)
+        return;
+    m_welcome = on;
+    build();
+    requestPaint();
+}
+
+// Do not disturb. The card's own pill says it, the window acts on it: the view has no
+// way to stop the band coming up because it is not the view that asks it to.
+// The state only. The pill's press is what asks the island to be quiet; this is what the
+// window says back when the desktop's own switch moved, and an ask of its own would be the
+// card telling the machine what the machine just told the card.
+void IslandView::setQuiet(bool on)
+{
+    if (m_quiet == on)
+        return;
+    m_quiet = on;
+    build();
+    requestPaint();
+}
+
+// The band's own words, which are the only text it ever holds.
+void IslandView::buildBand()
+{
+    // The tab has no room for a word and no room for a z, and the pair are not drawn on it
+    // either, so the short housing is left to itself.
+    if (!onBand())
+        return;
+
+    const CompanionEyes::Look look = m_eyes.look();
+    const double across = m_shape.size.width;
+    const double down = m_shape.size.height;
+
+    if (m_welcome) {
+        // The welcome goes to the right of the pair, on the band's own line: the pair
+        // holds its place at the left edge so the eyes stay the same two eyes rather
+        // than becoming a dot in the middle of a sentence.
+        const double pair = 2 * companion::kEyeWidth + companion::kEyeGap;
+        const double at = bar::kWelcomeInset + pair + bar::kWelcomeGap;
+        put("Welcome back", {at, 0, std::max(0.0, across - at - bar::kWelcomeInset), down},
+            bar::kWelcomeWord, 500, companion::kWhite.withAlpha(look.alpha));
+    }
+
+    if (look.floating) {
+        // A z up and away from the pair, thinning as it goes. It rides the same clock the
+        // eyes do, so it is gone before the next one starts.
+        const double at = look.zProgress;
+        const double size = companion::kZSize * (0.8 + 0.4 * at);
+        const double x = across / 2.0 + companion::kEyeGap + companion::kEyeWidth * 0.6
+                + at * companion::kEyeWidth * 2.0;
+        const double y = down / 2.0 - at * companion::kZRise;
+        put("z", {x, y - size, size * 1.8, size * 2.0}, size, 600,
+            companion::kWhite.withAlpha(look.alpha * (1.0 - at) * 0.85));
+    }
+}
+
+void IslandView::paintEyes(ui::Painter &painter)
+{
+    const CompanionEyes::Look look = m_eyes.look();
+    // The tab is too short to wear them, and a card takes them out of the way: the pair are
+    // the band's, and of nothing else on it.
+    if (look.alpha <= 0.004 || !onBand())
+        return;
+
+    const double across = m_shape.size.width;
+    const double down = m_shape.size.height;
+    const double eyeW = companion::kEyeWidth;
+    const double eyeH = companion::kEyeHeight;
+    const double gap = companion::kEyeGap;
+    // The pair is centred in the band all day and moved to its left edge for the welcome,
+    // where the word has the rest of the room.
+    const double pair = 2 * eyeW + gap;
+    const double left = m_welcome ? bar::kWelcomeInset : (across - pair) / 2.0;
+    const double middle = down / 2.0 + look.bob;
+    const ui::Color white = companion::kWhite.withAlpha(look.alpha);
+
+    for (int which = 0; which < 2; ++which) {
+        const double x = left + which * (eyeW + gap) + look.glance;
+        // The welcome is said by a pair that are glad about it, which is the same arch the
+        // pointer gets coming near.
+        const bool arched = look.arched || m_welcome;
+        if (arched) {
+            // ^ ^: an arc over the eye's own box rather than a filled one. The line is
+            // heavier than the hairlines the card is drawn with, because the pair has to
+            // read as a face from across a desk rather than as a mark.
+            const ui::RectF box {x - 1.0, middle - eyeH * 0.42, eyeW + 2.0, eyeH * 0.9};
+            ui::Path arc;
+            // The toolkit's angles run the other way to the screen's, so the arc that
+            // crowns the eye — and not the one that hollows under it — sweeps back.
+            arc.arcTo(box, 180.0, -180.0);
+            painter.strokePath(arc, white, 1.7, ui::LineCap::Round, ui::LineJoin::Round);
+            continue;
+        }
+        const double tall = std::max(1.2, eyeH * look.openness);
+        painter.fillRoundedRect({x, middle - tall / 2.0, eyeW, tall},
+                                std::min(companion::kEyeRadius, tall / 2.0), white,
+                                ui::Corners::Continuous);
     }
 }
 
@@ -836,14 +1187,38 @@ void IslandView::buildMusic()
     pressable(padded({play - button / 2, mid - button / 2, button, button}, 6, 6), Pressed::Play);
     pressable(padded({fwd - button / 2, mid - button / 2, button, button}, 6, 6), Pressed::Forward);
 
-    // The words, which no player here serves. The column keeps the design's place
-    // and says what is missing in it rather than inventing a line.
+    // The words, which no player here serves. The column is a card of its own — the same
+    // sub-card the other pages are made of — and says what is missing inside it rather than
+    // leaving text loose on the housing's black.
     if (words.width > 60) {
+        panel(words, card::kLyricRadius * s, lit.withAlpha(card::kRowFill * came),
+              lit.withAlpha(0.08 * came), 1.0);
+        const double pad = card::kLyricPad * s;
+        const ui::RectF within {words.x + pad, words.y + pad, std::max(0.0, words.width - 2 * pad),
+                                std::max(0.0, words.height - 2 * pad)};
         const double lead = card::kLyricLine * s;
-        put("No words", {words.x, words.y + lead * 0.2, words.width, lead},
-            card::kLyricLeadSize * s, 700, lit.withAlpha(0.75 * came));
-        put("from this player", {words.x, words.y + lead * 1.15, words.width, lead},
+        const double wave = std::min(card::kLyricWave * s, within.height * 0.4);
+        put("No words", {within.x, within.y, within.width, lead}, card::kLyricLeadSize * s, 700,
+            lit.withAlpha(0.75 * came));
+        put("from this player", {within.x, within.y + lead * 0.95, within.width, lead},
             card::kLyricSize * s, 400, lit.withAlpha(0.32 * came));
+
+        // The wave along the card's floor: the record's own shape, with the part of it
+        // already gone by lit and the rest left dim, so the two ends of the column say the
+        // same thing about where the track is.
+        if (wave > 8) {
+            const int count = card::kLyricWaveBars;
+            const double step = within.width / double(count);
+            const double thick = std::max(1.4, step * 0.42);
+            const double floor = within.bottom();
+            const double at = playhead();
+            for (int i = 0; i < count; ++i) {
+                const double share = double(i) / double(count - 1);
+                const double up = wave * (0.22 + 0.78 * waveAt(i));
+                panel({within.x + i * step + (step - thick) / 2, floor - up, thick, up}, thick / 2,
+                      lit.withAlpha((share <= at ? 0.7 : 0.18) * came));
+            }
+        }
     }
 }
 
@@ -851,6 +1226,9 @@ void IslandView::buildMusic()
 // light, the keys' light, the sound. They are one page rather than one apiece because
 // they are one gesture, and the page holds nothing else, so the rails have the card's
 // whole height to sit apart in.
+// The page the machine is set from: the quick toggles at the card's left, the levels at its
+// right. Side by side rather than stacked because the card is wide and not tall, and a page
+// of rails over a page of pills reads as two pages.
 void IslandView::buildControls()
 {
     const ui::RectF page = grownBox(pageBox());
@@ -859,7 +1237,9 @@ void IslandView::buildControls()
     const ui::Color lit = ink::text(came);
 
     // A level the desktop cannot be asked about is left off the page rather than drawn
-    // dead: a rail that answers to nothing is worse than one fewer rail.
+    // dead: a rail that answers to nothing is worse than one fewer rail. The same rule
+    // decides the toggles, which is why the radios are not among them — reaching them needs
+    // the machine's own keys, and the card says so by not pretending.
     struct Level {
         const char *name;
         Glyph glyph;
@@ -874,12 +1254,50 @@ void IslandView::buildControls()
     if (m_telemetry.volume >= 0.0)
         levels.push_back({"Sound", Glyph::Speaker, m_telemetry.volume, 2});
 
+    struct Switch {
+        const char *name;
+        Glyph glyph;
+        bool on;
+        int which;
+    };
+    std::vector<Switch> switches;
+    if (m_telemetry.volume >= 0.0)
+        switches.push_back({"Sound", m_telemetry.muted ? Glyph::Close : Glyph::Speaker,
+                            !m_telemetry.muted, 0});
+    if (m_telemetry.nightLight)
+        switches.push_back({"Night shift", Glyph::Sun, m_telemetry.nightShift, 1});
+    // The desktop's own switch where the desktop has one, and the island's own otherwise:
+    // the pill says what is true rather than what the card would like to be true.
+    switches.push_back({"Do not disturb", Glyph::Bell,
+                        m_telemetry.hasQuiet ? m_telemetry.quiet : m_quiet, 2});
+    switches.push_back({"Companion", Glyph::Island, m_eyes.enabled(), 3});
+
+    const double gap = card::kToggleGap * s;
+    const double split = page.width * card::kToggleSplit;
+    const ui::RectF grid {page.x, page.y, std::max(0.0, split - gap * 0.5), page.height};
+    const ui::RectF rails {grid.right() + gap * 0.5, page.y,
+                           std::max(0.0, page.right() - grid.right() - gap * 0.5), page.height};
+
+    // One pill to a line, and the lines spread through whatever height the card has left.
+    // Two to a line is what the design's sheet has, and it cannot be had here: the card is
+    // wide and not tall, so a row of four pills makes each one too narrow for the word it
+    // says, and a page of half-words is worse than a page of lines.
+    const size_t count = switches.size();
+    const double tall = std::min(card::kToggleRow * s,
+                                 count > 0 ? (grid.height - gap * double(count - 1)) / double(count)
+                                           : grid.height);
+    const double first = grid.y
+            + std::max(0.0, (grid.height - (tall * double(count) + gap * double(count - 1))) / 2.0);
+    for (size_t i = 0; i < count; ++i)
+        buildSwitch(switches[i].name, switches[i].glyph, switches[i].on, switches[i].which,
+                    {grid.x, first + double(i) * (tall + gap), grid.width, tall}, s, came);
+
     if (levels.empty()) {
-        put("Nothing to set", {page.x, page.y + page.height * 0.32, page.width,
+        put("Nothing to set", {rails.x, rails.y + rails.height * 0.35, rails.width,
                                card::kTitleSize * s * 1.4},
             card::kTitleSize * s, 600, lit.withAlpha(0.45 * came), true);
         put("The desktop has no light or sound to reach",
-            {page.x, page.y + page.height * 0.32 + card::kTitleSize * s * 1.5, page.width,
+            {rails.x, rails.y + rails.height * 0.35 + card::kTitleSize * s * 1.5, rails.width,
              card::kArtistSize * s * 1.4},
             card::kArtistSize * s, 400, lit.withAlpha(0.25 * came), true);
         return;
@@ -887,13 +1305,45 @@ void IslandView::buildControls()
 
     // Struck from the room rather than from the design's row, so three lines spread
     // themselves through a card of any height and cannot reach past its floor.
-    const double count = double(levels.size());
-    const double row = std::min(card::kLevelRow * s, page.height / count);
-    const double gap = count > 1.0 ? std::max(0.0, (page.height - row * count) / (count - 1.0)) : 0.0;
-    const double first = page.y + std::max(0.0, (page.height - (row * count + gap * (count - 1.0))) / 2.0);
+    const double lines = double(levels.size());
+    const double row = std::min(card::kLevelRow * s, rails.height / lines);
+    const double pitch = lines > 1.0 ? std::max(0.0, (rails.height - row * lines) / (lines - 1.0)) : 0.0;
+    const double top = rails.y
+            + std::max(0.0, (rails.height - (row * lines + pitch * (lines - 1.0))) / 2.0);
     for (size_t i = 0; i < levels.size(); ++i)
-        buildRail(levels[i].name, {page.x, first + double(i) * (row + gap), page.width, row},
+        buildRail(levels[i].name, {rails.x, top + double(i) * (row + pitch), rails.width, row},
                   levels[i].glyph, levels[i].value, levels[i].which, s, came);
+}
+
+// One quick toggle: the box, its mark, its word, and the little switch at its right hand end
+// that says where it stands. The whole pill is the pressed place, which is what the row is
+// for: a switch a finger has to find is a switch that gets missed.
+void IslandView::buildSwitch(const std::string &name, Glyph sign, bool on, int which,
+                             const ui::RectF &box, double s, double came)
+{
+    const ui::Color lit = ink::text(came);
+    panel(box, card::kToggleRadius * s, lit.withAlpha((on ? 0.14 : card::kRowFill) * came),
+          lit.withAlpha(0.09 * came), 1.0);
+    const double pad = card::kTogglePad * s;
+    const double markSide = card::kToggleIcon * s;
+    mark(sign, {box.x + pad, box.y + (box.height - markSide) / 2, markSide, markSide},
+         lit.withAlpha((on ? 0.95 : 0.55) * came), 1.7);
+
+    const double switchWide = card::kSwitchWidth * s;
+    const double switchTall = card::kSwitchHeight * s;
+    const ui::RectF track {box.right() - pad - switchWide, box.y + (box.height - switchTall) / 2,
+                           switchWide, switchTall};
+    panel(track, switchTall / 2, on ? ink::kGreen.withAlpha(0.95 * came)
+                                    : lit.withAlpha(0.16 * came));
+    const double knob = switchTall - 2 * std::max(2.0, switchTall * 0.12);
+    panel({on ? track.right() - knob - knob * 0.5 : track.x + knob * 0.5, track.y + (track.height - knob) / 2,
+           knob, knob},
+          knob / 2, ink::text(came));
+
+    const double from = box.x + pad + markSide + pad;
+    put(name, {from, box.y, std::max(0.0, track.x - from - card::kPillIconGap * s), box.height},
+        card::kToggleNameSize * s, 500, lit.withAlpha((on ? 0.92 : 0.6) * came));
+    pressable(box, Pressed::Toggle, which);
 }
 
 void IslandView::buildFocus()
@@ -964,30 +1414,63 @@ void IslandView::buildStepper(const std::string &name, int value, const ui::Rect
     pressable(padded(plus, 6, 6), Pressed::Stepper, which * 2 + 1);
 }
 
-void IslandView::buildReminders()
+void IslandView::buildNotices()
 {
     const ui::RectF page = grownBox(pageBox());
     const double s = scale();
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
 
-    // The design's orange, and the count of what is in the list, which is honest:
-    // there is nowhere to keep one yet.
-    const double top = buildHeader(Glyph::Plus, "Reminders", ink::kOrange.withAlpha(came), "0",
-                                   {}, page, s, came);
+    // The design's orange, and the count of what the desktop has actually said. There is no
+    // plus on this page: the centre keeps what arrives and the island has no door to put
+    // something into it, so a control that could not be filled in is not drawn.
+    const double top = buildHeader(std::nullopt, "Notifications", ink::kOrange.withAlpha(came),
+                                   std::to_string(m_notices.size()), {}, page, s, came);
 
-    // The store is not there yet, so the page holds the one row the design shows
-    // for adding, and nothing that would be a lie.
-    const double row = std::min(card::kRowHeight * s, std::max(24.0, page.bottom() - top));
-    const double check = card::kCheck * s;
-    const ui::RectF add {page.x, top, page.width, row};
-    ring(centred({add.x, add.y, check, row}, check), 0.0, 360.0, std::max(1.4, check * 0.075),
-         lit.withAlpha(0.3 * came));
-    put("New reminder", {add.x + check + card::kCoverTextGap * s, add.y,
-                         add.width - check * 2, row}, card::kRowBodySize * s, 400,
-        lit.withAlpha(0.26 * came));
-    buildRows({}, {}, {page.x, add.bottom(), page.width,
-                       std::max(0.0, page.bottom() - add.bottom())}, s, came, true);
+    const double room = std::max(0.0, page.bottom() - top);
+    if (m_notices.empty()) {
+        put("Nothing the desktop has said", {page.x, top, page.width, room},
+            card::kRowBodySize * s, 500, lit.withAlpha(0.3 * came), true);
+        return;
+    }
+
+    // Two lines to a thing: what it was called, and the sentence under it. The rows are
+    // struck from the room rather than from the design's height, so four of them fit the
+    // card the page is on and never reach past its floor.
+    const size_t shown = std::min(m_notices.size(), size_t(4));
+    const double row = room / double(shown);
+    const double sign = std::min(card::kRowIcon * s, row * 0.62);
+    const double textX = page.x + sign + card::kCoverTextGap * s;
+    const double said = card::kRowTitleSize * s;
+    const double under = card::kRowBodySize * s;
+    for (size_t i = 0; i < shown; ++i) {
+        const Notice &one = m_notices[i];
+        const ui::RectF line {page.x, top + double(i) * row, page.width, row};
+        // The application's own first letter, which is the nearest thing to its icon the
+        // island can draw: the file says what it is called, not what it looks like.
+        panel({line.x, line.y + (row - sign) / 2, sign, sign}, card::kRowRadius * s,
+              lit.withAlpha(0.12 * came));
+        const std::string initial = one.app.empty() ? std::string("?") : one.app.substr(0, 1);
+        put(initial, {line.x, line.y + (row - sign) / 2, sign, sign}, sign * 0.62, 600,
+            lit.withAlpha(0.8 * came), true);
+
+        const double at = line.y + row * 0.5 - (said + under) * 0.52;
+        const std::string when = agoText(one.agoSeconds);
+        const ui::Label *stamp = put(when, {line.right() - card::kRowAgoWidth * s, at,
+                                            card::kRowAgoWidth * s, said},
+                                     card::kRowAgoSize * s, 500, lit.withAlpha(0.38 * came), true,
+                                     true);
+        const double across = std::max(0.0, stamp->geometry().x - textX - card::kHeaderGap * s);
+        put(one.title, {textX, at, across, said}, card::kRowTitleSize * s, 600,
+            lit.withAlpha(0.92 * came));
+        if (!one.body.empty())
+            put(one.body, {textX, at + said * 1.06, across, under}, card::kRowBodySize * s, 400,
+                lit.withAlpha(0.45 * came));
+        if (i + 1 < shown)
+            rule({textX, line.bottom()}, {line.right(), line.bottom()},
+                 lit.withAlpha(card::kRuleAlpha * came), 1.0);
+        pressable(line, Pressed::Row, int(i));
+    }
 }
 
 void IslandView::buildShelf()
@@ -997,10 +1480,9 @@ void IslandView::buildShelf()
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
 
-
-    // The two places things come from, then the row of tools, then what is in
-    // there. The segments switch what the page says, which is all it has to say
-    // until something is dropped onto the island.
+    // The two halves of what the desktop's own history holds: the words that were copied as
+    // text, and the files and pictures that were copied as files. The segments switch which
+    // half the page lists.
     const double segH = std::min(card::kSegmentHeight * s, page.height * 0.3);
     const double segY = page.y;
     const char *names[2] = {"Clipboard", "Files"};
@@ -1025,27 +1507,68 @@ void IslandView::buildShelf()
         where = seg.right();
     }
 
-    const double tools = std::min(card::kToolButton * s, segH * 1.1);
-    const double sign = card::kIconSize * s * 0.86;
-    const double barW = tools * 4.2;
-    const ui::RectF bar {page.right() - barW - segH * 2.3, segY, barW, segH};
-    panel(bar, segH / 2, lit.withAlpha(card::kRowFill * came));
-    const Glyph kit[4] = {Glyph::Sort, Glyph::Link, Glyph::Picture, Glyph::Document};
-    for (int i = 0; i < 4; ++i)
-        mark(kit[i], centred({bar.x + i * (bar.width / 4), segY, bar.width / 4, segH}, sign),
-             lit.withAlpha(0.5 * came), 1.6);
-    for (int i = 0; i < 2; ++i) {
-        const ui::RectF round {page.right() - segH * (1 + i * 1.15), segY, segH, segH};
-        panel(round, segH / 2, lit.withAlpha(card::kRowFill * came));
-        mark(i == 0 ? Glyph::Search : Glyph::Trash, centred(round, sign),
-             lit.withAlpha((i == 0 ? 0.6 : 0.45) * came), 1.6);
-    }
-
+    // No row of tools beside the segments: a sort, a link and a bin drawn where a control
+    // would be is a control that does nothing, and the page has no way to change the order,
+    // unlink an entry or throw one away.
     const ui::RectF shelf {page.x, segY + segH + card::kEventGap * s, page.width,
                            std::max(0.0, page.bottom() - (segY + segH + card::kEventGap * s))};
-    if (shelf.height > 24) {
-        const char *empty[2] = {"Nothing copied yet", "Nothing dropped here yet"};
-        buildRows({}, empty[m_shelfSegment], shelf, s, came, false);
+
+    // The half the segment asks for, and only what the island is willing to remember: the
+    // setting says how many days, and a row older than that is not drawn rather than drawn
+    // and left alone.
+    const double holds = double(m_prefs.shelfDays) * 86400.0;
+    m_clipSlots.clear();
+    for (size_t i = 0; i < m_clips.size() && m_clipSlots.size() < 4; ++i) {
+        const Clip &one = m_clips[i];
+        if (one.file == (m_shelfSegment == 1) && one.agoSeconds <= holds)
+            m_clipSlots.push_back(i);
+    }
+    if (shelf.height <= 24)
+        return;
+    if (m_clipSlots.empty()) {
+        const char *empty[2] = {"Nothing copied yet", "Nothing copied as files"};
+        put(empty[m_shelfSegment], {shelf.x, shelf.y, shelf.width, shelf.height},
+            card::kRowBodySize * s, 500, lit.withAlpha(0.3 * came), true);
+        return;
+    }
+
+    const double row = shelf.height / double(m_clipSlots.size());
+    // One block for every row, wide enough for the face of a picture. A row is lined up
+    // against the others rather than against its own content, which is what makes a list
+    // read as a list.
+    const double flat = std::min(card::kRowIcon * s, row * 0.62);
+    double lead = flat;
+    for (const size_t at : m_clipSlots)
+        if (m_clips[at].image)
+            lead = std::max(lead, std::min(card::kShelfThumb * s, row * 0.8));
+    const double textX = shelf.x + lead + card::kCoverTextGap * s;
+    for (size_t slot = 0; slot < m_clipSlots.size(); ++slot) {
+        const Clip &one = m_clips[m_clipSlots[slot]];
+        const ui::RectF line {shelf.x, shelf.y + double(slot) * row, shelf.width, row};
+        const ui::RectF block {line.x, line.y + (row - lead) / 2, lead, lead};
+        // A picture shows its own face. The mark is what the row wears when the file
+        // cannot be read, which is the honest answer rather than an empty square.
+        const ui::Image face = one.image ? thumbFor(one.path) : ui::Image();
+        if (!face.isNull()) {
+            shot(face, block);
+            panel(block, card::kShelfThumbRadius * s, {}, lit.withAlpha(0.22 * came), 1.0);
+        } else {
+            panel(block, card::kRowRadius * s, lit.withAlpha(0.12 * came));
+            mark(one.image ? Glyph::Picture : (one.file ? Glyph::Document : Glyph::Clipboard),
+                 centred(block, lead * 0.6), lit.withAlpha(0.75 * came), 1.6);
+        }
+        const std::string when = agoText(one.agoSeconds);
+        const ui::Label *stamp = put(when, {line.right() - card::kRowAgoWidth * s, line.y,
+                                            card::kRowAgoWidth * s, row},
+                                     card::kRowAgoSize * s, 500, lit.withAlpha(0.38 * came), true,
+                                     true);
+        put(json::clip(one.text, one.file ? 54 : 70), {textX, line.y,
+                       std::max(0.0, stamp->geometry().x - textX - card::kHeaderGap * s), row},
+            card::kRowTitleSize * s, 500, lit.withAlpha(0.9 * came));
+        if (slot + 1 < m_clipSlots.size())
+            rule({textX, line.bottom()}, {line.right(), line.bottom()},
+                 lit.withAlpha(card::kRuleAlpha * came), 1.0);
+        pressable(line, Pressed::Clip, int(slot));
     }
 }
 
@@ -1137,6 +1660,10 @@ void IslandView::buildCalendar()
         card::kArtistSize * s, 400, lit.withAlpha(0.3 * came), true);
 }
 
+// The machine, in three cards of the same size: the load, what is held, and what is
+// crossing the wire. Equal because the three readings are worth the same to the person
+// looking, and cards because a page of loose numbers on black reads as a log rather than as
+// an instrument.
 void IslandView::buildSystem()
 {
     const ui::RectF page = grownBox(pageBox());
@@ -1144,91 +1671,275 @@ void IslandView::buildSystem()
     const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
 
-    const double top = buildHeader(std::nullopt, "System", lit.withAlpha(0.75 * came), {}, {}, page,
-                                   s, came);
+    // The charge left is the one reading the three cards have no room of their own for, so
+    // it rides the page's heading when the machine has a battery to read.
+    const std::string charge = m_telemetry.battery >= 0
+            ? std::string(m_telemetry.charging ? "Charging " : "Battery ")
+                    + std::to_string(m_telemetry.battery) + "%"
+            : std::string();
+    const double top = buildHeader(std::nullopt, "System", lit.withAlpha(0.75 * came), charge, {},
+                                   page, s, came);
     const double room = std::max(0.0, page.bottom() - top);
+    const double gap = card::kTelemetryGap * s;
+    const double wide = std::max(0.0, (page.width - 2 * gap) / 3.0);
+    const double pad = card::kTelemetryPad * s;
+    const double head = card::kArtistSize * s * 1.4;
 
-    // The gauge is the load, which is the one number worth a shape: it is read at a
-    // glance rather than looked at.
-    const double side = std::min(card::kGauge * s, room * 0.92);
-    const ui::RectF dial {page.x, top + (room - side) / 2, side, side};
+    // One card: its frame, its word, and the room inside it under the word.
+    const auto cardAt = [&](const ui::RectF &box, const char *name) {
+        panel(box, card::kTelemetryRadius * s, lit.withAlpha(card::kRowFill * came),
+              lit.withAlpha(0.08 * came), 1.0);
+        put(name, {box.x + pad, box.y + pad, box.width - 2 * pad, head}, card::kArtistSize * s, 600,
+            lit.withAlpha(0.5 * came));
+        return ui::RectF {box.x + pad, box.y + pad + head, std::max(0.0, box.width - 2 * pad),
+                          std::max(0.0, box.height - 2 * pad - head)};
+    };
+
+    // Processor: the gauge is the load, which is the one number worth a shape, and the
+    // bars under it are the last half-minute of it — a gauge says where the machine is and
+    // the sparkline says whether it has been there long.
+    const ui::RectF cpuBox {page.x, top, wide, room};
+    const ui::RectF cpu = cardAt(cpuBox, "Processor");
+    const double side = std::min(cpu.width * 0.62, cpu.height * 0.66);
+    const ui::RectF dial {cpu.x + (cpu.width - side) / 2, cpu.y, side, side};
     const double thick = std::max(3.0, card::kRingStroke * s);
-    const double sweep = -250.0 * std::clamp(m_telemetry.cpu, 0.0, 1.0);
-    ring({dial.x, dial.y + side * 0.12, side, side}, 205.0, -250.0, thick, lit.withAlpha(0.14 * came));
-    ring({dial.x, dial.y + side * 0.12, side, side}, 205.0, sweep, thick,
+    const double load = std::clamp(m_telemetry.cpu, 0.0, 1.0);
+    ring({dial.x, dial.y + side * 0.1, side, side}, 205.0, -250.0, thick, lit.withAlpha(0.14 * came));
+    ring({dial.x, dial.y + side * 0.1, side, side}, 205.0, -250.0 * load, thick,
          lit.withAlpha(0.95 * came));
-    put(std::to_string(int(std::lround(m_telemetry.cpu * 100.0))) + "%",
-        {dial.x, dial.y + side * 0.42, side, side * 0.26}, side * 0.22, 700,
+    put(std::to_string(int(std::lround(load * 100.0))) + "%",
+        {dial.x, dial.y + side * 0.4, side, side * 0.26}, side * 0.24, 700,
         lit.withAlpha(0.98 * came), true, true);
-    put("CPU", {dial.x, dial.y + side * 0.68, side, side * 0.16}, side * 0.1, 500,
-        lit.withAlpha(0.45 * came), true);
-
-    // What the machine says about itself, in three lines down its right hand side: the
-    // memory held, the charge left, and the traffic crossing the interface in use. The
-    // lines are struck from the room rather than from the design's row, and spread by
-    // what the room has left over, so they cannot reach past the card's floor.
-    const double wide = std::min(page.width * 0.4, card::kStepperWidth * s * 1.2);
-    const double x = page.right() - wide;
-    const bool holds = m_telemetry.battery >= 0;
-    const double pitch = room / (holds ? 3.0 : 2.0);
-    buildMeter("Memory", m_telemetry.memory,
-               memReading(m_telemetry.memoryUsed, m_telemetry.memoryTotal), {x, top, wide, pitch}, s,
-               came);
-    double at = top + pitch;
-    if (holds) {
-        buildMeter(m_telemetry.charging ? "Charging" : "Battery",
-                   std::clamp(double(m_telemetry.battery) / 100.0, 0.0, 1.0),
-                   std::to_string(m_telemetry.battery) + "%", {x, at, wide, pitch}, s, came);
-        at += pitch;
+    {
+        const double bars = std::min(double(m_cpu.size()), card::kSparkBars);
+        const double tall = std::min(card::kSparkHeight * s, cpu.bottom() - dial.bottom());
+        if (bars > 1 && tall > 6) {
+            const double step = cpu.width / bars;
+            const double rail = std::max(1.4, step * 0.45);
+            const size_t from = m_cpu.size() - size_t(bars);
+            for (size_t i = from; i < m_cpu.size(); ++i) {
+                const double up = tall * std::clamp(m_cpu[i], 0.02, 1.0);
+                panel({cpu.x + double(i - from) * step + (step - rail) / 2, cpu.bottom() - up, rail,
+                       up},
+                      rail / 2, lit.withAlpha(0.5 * came));
+            }
+        }
     }
 
-    // The network is not a share of anything, so it has no rail: its name, and what is
-    // crossing it each way. Both arrows are drawn rather than typed, because the face the
-    // card is set to has no business being asked for a glyph it may not carry.
-    const double line = pitch;
-    const std::string net = m_telemetry.network.empty() ? "No network" : m_telemetry.network;
-    const double name = card::kArtistSize * s * 1.5;
-    put(net, {x, at, wide, name}, card::kArtistSize * s, 600, lit.withAlpha(0.7 * came));
-    const double sign = std::max(9.0, card::kSpeedSign * s);
-    const double rail = name + card::kEventGap * s * 0.6;
-    const double size = card::kSpeedSize * s;
-    const ui::Color dim = lit.withAlpha(0.5 * came);
+    // Memory: the reading in the machine's own units, and the share of it held as a row of
+    // segments rather than a smooth rail — memory is held in blocks, and a rail makes a
+    // single number of it.
+    const ui::RectF mem = cardAt({page.x + wide + gap, top, wide, room}, "Memory");
+    const double gb = 1024.0 * 1024.0 * 1024.0;
+    const bool knows = m_telemetry.memoryUsed > 0 && m_telemetry.memoryTotal > 0;
+    const double held = knows ? m_telemetry.memoryUsed / gb : 0;
+    const double whole = knows ? m_telemetry.memoryTotal / gb : 0;
+    ui::Label *amount = put(knows ? fmtDouble(held, 1) : "--", {mem.x, mem.y, mem.width, head * 1.9},
+                            head * 1.5, 700, lit.withAlpha(0.97 * came), false, true);
+    const double said = amount->sizeHint().width;
+    if (knows) {
+        ui::Label *of = put("/ " + fmtDouble(whole, 0) + " GB",
+                            {mem.x + said + head * 0.25, mem.y + head * 0.75, mem.width, head},
+                            card::kArtistSize * s, 500, lit.withAlpha(0.42 * came), false, true);
+        of->setGeometry({mem.x + said + head * 0.25, mem.y + head * 0.75,
+                         of->sizeHint().width, head});
+    }
+    {
+        const int parts = int(card::kMemorySegments);
+        const double tall = std::max(6.0, card::kScrubberHeight * s * 1.6);
+        const double railY = mem.bottom() - tall;
+        const double step = mem.width / (parts * 2.0 - 1.0);
+        const double filled = std::clamp(m_telemetry.memory, 0.0, 1.0) * parts;
+        for (int i = 0; i < parts; ++i) {
+            const double share = std::clamp(filled - double(i), 0.0, 1.0);
+            const double x = mem.x + double(i) * step * 2;
+            panel({x, railY, step, tall}, step / 2, lit.withAlpha(0.13 * came));
+            if (share > 0.02)
+                panel({x, railY, step * share, tall}, step / 2, lit.withAlpha(0.92 * came));
+        }
+        put(knows ? std::to_string(int(std::lround(m_telemetry.memory * 100.0))) + "%" : "",
+            {mem.x, railY - head * 1.2, mem.width, head}, card::kArtistSize * s, 600,
+            lit.withAlpha(0.55 * came), true, true);
+    }
+
+    // Network: what is called, and the two rates the interface is carrying. Both arrows are
+    // drawn rather than typed, because the face the card is set to has no business being
+    // asked for a glyph it may not carry.
+    const ui::RectF net = cardAt({page.x + (wide + gap) * 2, top, wide, room},
+                                 m_telemetry.network.empty() ? "No network"
+                                                             : m_telemetry.network.c_str());
+    const double sign = std::max(11.0, card::kSpeedSign * s);
+    const double pitch = std::min(net.height / 2.0, head * 2.1);
     const std::string down = m_telemetry.network.empty() ? "--" : rateOf(m_telemetry.netDown);
     const std::string up = m_telemetry.network.empty() ? "--" : rateOf(m_telemetry.netUp);
-    mark(Glyph::ArrowDown, {x, at + rail, sign, sign}, dim, 1.9);
-    put(down, {x + sign + card::kPillIconGap * s, at + rail - (line - name) / 2, wide * 0.34, name},
-        size, 600, dim, false, true);
-    const double second = x + wide * 0.52;
-    mark(Glyph::ArrowUp, {second, at + rail, sign, sign}, dim, 1.9);
-    put(up, {second + sign + card::kPillIconGap * s, at + rail - (line - name) / 2, wide * 0.34, name},
-        size, 600, dim, false, true);
+    const ui::Color dim = lit.withAlpha(0.85 * came);
+    for (int i = 0; i < 2; ++i) {
+        const double y = net.y + double(i) * pitch + (pitch - sign) / 2;
+        mark(i == 0 ? Glyph::ArrowDown : Glyph::ArrowUp, {net.x, y, sign, sign}, dim, 1.9);
+        ui::Label *rate = put(i == 0 ? down : up,
+                              {net.x + sign + card::kPillIconGap * s, net.y + double(i) * pitch,
+                               net.width - sign, pitch},
+                              card::kSpeedSize * s * 1.15, 600, dim, false, true);
+        rate->setGeometry({net.x + sign + card::kPillIconGap * s, net.y + double(i) * pitch
+                                   + (pitch - rate->sizeHint().height) / 2,
+                           rate->sizeHint().width, rate->sizeHint().height});
+        put(i == 0 ? "in" : "out",
+            {net.right() - card::kArtistSize * s * 2.4, net.y + double(i) * pitch
+                     + (pitch - head) / 2,
+             card::kArtistSize * s * 2.4, head}, card::kArtistSize * s * 0.9, 500,
+            lit.withAlpha(0.32 * came), true);
+    }
 }
 
-void IslandView::buildMeter(const std::string &name, double value, const std::string &reading,
-                            const ui::RectF &box, double s, double came)
+// The island's own page: what it is called, how it is numbered, where its pages are, and
+// what it has up and running. Nothing here is a switch — the gear at the strip's end opens
+// the application that owns them — so the page reports rather than asks.
+void IslandView::buildOverview()
 {
+    const ui::RectF page = grownBox(pageBox());
+    const double s = scale();
+    const double came = eased(m_content);
     const ui::Color lit = ink::text(came);
-    const double bar = std::max(4.0, card::kScrubberHeight * s * 1.2);
-    // The words and their rail are one thing, struck from the font rather than from a
-    // share of the row: in a row the room has made short, a name given less than its own
-    // line climbs over the meter above it. What the row has left over is the gap between
-    // them, capped, and the pair sits in the middle of what it was given.
-    const double lead = card::kArtistSize * s * 1.5;
-    const double gap = std::min(card::kEventGap * s,
-                                std::max(0.0, box.height - lead - bar));
-    const double top = box.y + std::max(0.0, (box.height - lead - bar - gap) / 2.0);
-    put(name, {box.x, top, box.width * 0.55, lead}, card::kArtistSize * s, 600,
-        lit.withAlpha(0.7 * came));
-    // What the line reads, rather than a percent of it: a meter of memory is worth more
-    // said in gigabytes, and the rail already carries the share.
-    ui::Label *how = put(reading, {box.right() - box.width * 0.45, top, box.width * 0.45, lead},
-                         card::kArtistSize * s, 600, lit.withAlpha(0.45 * came), true, true);
-    const double wide = how->sizeHint().width;
-    how->setGeometry({box.right() - wide, top, wide, lead});
-    const ui::RectF rail {box.x, top + lead + gap, box.width, bar};
-    panel(rail, bar / 2, lit.withAlpha(0.12 * came));
-    panel({rail.x, rail.y, rail.width * std::clamp(value, 0.0, 1.0), bar}, bar / 2,
-          lit.withAlpha(0.9 * came));
+
+    // The name and its number, then the pages under them; the column at the card's right
+    // edge is what the island can actually say about itself today.
+    const double split = page.width * card::kJumpSplit;
+    const ui::RectF left {page.x, page.y, split, page.height};
+    const ui::RectF right {page.x + split + card::kCoverTextGap * s, page.y,
+                           std::max(0.0, page.right() - page.x - split - card::kCoverTextGap * s),
+                           page.height};
+
+    const double tall = card::kNameSize * s * 1.5;
+    ui::Label *called = put("CuteNotch", {left.x, left.y, tall * 6, tall}, card::kNameSize * s, 700,
+                            lit.withAlpha(0.97 * came));
+    const double named = called->sizeHint().width;
+    called->setGeometry({left.x, left.y, named, tall});
+
+    // The number the build carried, in a pill the width of what it says: the version is a
+    // fact about the machine, not part of the name.
+    const std::string number = m_features.version.empty() ? "0.0" : m_features.version;
+    const double vpad = card::kVersionPad * s;
+    ui::Label *tag = put("v" + number, {left.x + named + vpad, left.y + tall * 0.16, tall * 4,
+                                        tall * 0.68},
+                         card::kVersionSize * s, 600, lit.withAlpha(0.62 * came), true, true);
+    const double tagWide = tag->sizeHint().width + vpad * 2;
+    const ui::RectF badge {left.x + named + vpad, left.y + tall * 0.16, tagWide, tall * 0.68};
+    panel(badge, badge.height / 2, lit.withAlpha(card::kRowFill * came),
+          lit.withAlpha(0.12 * came), 1.0);
+    tag->setGeometry({badge.x, badge.y, badge.width, badge.height});
+
+    const double said = card::kSummarySize * s * 1.4;
+    put("A dynamic island for the desktop's own notch",
+        {left.x, badge.bottom() + said * 0.25, left.width, said}, card::kSummarySize * s, 400,
+        lit.withAlpha(0.42 * came));
+
+    // The pages it can be moved to, in the order the strip has them, with this one left
+    // out: a door that opens onto the room you are standing in is not a door.
+    const double rowAt = left.y + tall + said * 1.35 + card::kEventGap * s;
+    const double vgap = card::kJumpGap * s;
+    const double sign = card::kJumpIcon * s;
+
+    // The tiles are measured before any of them is inked, because how many rows they make
+    // is what says how tall each row may be. Struck at the design's height, eight pages run
+    // off the card's floor.
+    struct Jump {
+        const TabSpec *spec;
+        ui::Label *word;
+        size_t slot;
+        double wide;
+        int row;
+    };
+    std::vector<Jump> jumps;
+    double at = left.x;
+    int rows = 1;
+    for (size_t i = 0; i < m_shown.size(); ++i) {
+        if (m_shown[i] == m_tab)
+            continue;
+        const TabSpec *one = &kTabs[0];
+        for (const TabSpec &each: kTabs)
+            if (each.tab == m_shown[i])
+                one = &each;
+        ui::Label *word = put(one->name, {left.x, left.y, 4, card::kJumpTile * s},
+                              card::kJumpNameSize * s, 500, lit.withAlpha(0.85 * came));
+        const double wide = word->sizeHint().width + sign + card::kJumpTile * s * 0.5
+                + card::kPillIconGap * s;
+        if (at > left.x && at + wide > left.right()) {
+            at = left.x;
+            ++rows;
+        }
+        jumps.push_back({one, word, i, wide, rows - 1});
+        at += wide + vgap;
+    }
+
+    const double below = std::max(0.0, left.bottom() - rowAt);
+    const double tile = std::max(sign * 1.5,
+                                 std::min(card::kJumpTile * s, (below - vgap * (rows - 1)) / double(rows)));
+    double x = left.x;
+    int kept = -1;
+    for (const Jump &one : jumps) {
+        if (one.row != kept) {
+            x = left.x;
+            kept = one.row;
+        }
+        const ui::RectF slot {x, rowAt + double(one.row) * (tile + vgap), one.wide, tile};
+        const double drawn = slot.x + tile * 0.26;
+        panel(slot, tile / 2, lit.withAlpha(card::kRowFill * came), lit.withAlpha(0.09 * came), 1.0);
+        mark(one.spec->glyph, {drawn, slot.y + (tile - sign) / 2, sign, sign},
+             lit.withAlpha(0.72 * came), 1.6);
+        one.word->setGeometry({drawn + sign + card::kPillIconGap * s, slot.y,
+                               std::max(0.0, slot.right() - drawn - sign - card::kPillIconGap * s),
+                               slot.height});
+        pressable(slot, Pressed::Tab, int(one.slot));
+        x += slot.width + vgap;
+    }
+
+    // What is up. Every line is something the island knows from the shell, the file or its
+    // own ink rather than from the design's list, and each says what it is rather than only
+    // that it is on: a page of ticks cannot be checked against anything.
+    const double heading = card::kHeaderSize * s * 1.3;
+    put("LIVE", {right.x, right.y, right.width, heading}, heading * 0.62, 700,
+        lit.withAlpha(0.4 * came));
+
+    struct Line {
+        const char *name;
+        std::string value;
+        bool good;
+    };
+    const std::vector<Line> lines = {
+            {"Housing", m_features.concave ? "Concave ears" : "Square corners", m_features.concave},
+            {"Backdrop", "Solid black", true},
+            {"Companion eyes", m_eyes.enabled() ? "Awake on the band" : "Quiet", m_eyes.enabled()},
+            {"Peek on hover", m_prefs.peek ? "Opens at the pointer" : "Silent", m_prefs.peek},
+            {"Band height", m_features.bandHeight > 0
+                                    ? std::to_string(int(std::lround(m_features.bandHeight)))
+                                              + " px, the bar's own"
+                                    : "The bar's own",
+             m_features.bandHeight > 0},
+            {"Screen notch", m_features.placed ? "Follows the display" : "Centred on the edge",
+             m_features.placed},
+            {"Live modules", std::to_string(int(m_shown.size())) + " pages on the strip",
+             !m_shown.empty()},
+    };
+    const double room = std::max(0.0, right.bottom() - (right.y + heading));
+    const double pitch = std::min(card::kStatusRow * s, room / double(lines.size()));
+    const double first = right.y + heading + std::max(0.0, (room - pitch * lines.size()) * 0.5);
+    const double dot = card::kStatusDot * s;
+    const double line = std::max(11.0, card::kStatusNameSize * s);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double y = first + double(i) * pitch;
+        const double axis = y + pitch / 2;
+        panel(centred({right.x, axis - dot / 2, dot, dot}, dot), dot / 2,
+              (lines[i].good ? ink::kGreen : ink::kOrange).withAlpha(0.9 * came));
+        put(lines[i].name, {right.x + dot + card::kPillIconGap * s, y, right.width * 0.55, pitch},
+            line, 500, lit.withAlpha(0.72 * came));
+        ui::Label *how = put(lines[i].value,
+                             {right.right() - right.width * 0.5, y, right.width * 0.5, pitch},
+                             card::kStatusValueSize * s, 600, lit.withAlpha(0.95 * came), true);
+        const double wide = how->sizeHint().width;
+        how->setGeometry({right.right() - wide, y, wide, pitch});
+        if (i + 1 < lines.size())
+            rule({right.x, y + pitch}, {right.right(), y + pitch}, lit.withAlpha(card::kRuleAlpha * came));
+    }
 }
 
 // Every page but the record's own opens the same way: the mark, the word, however
@@ -1369,6 +2080,22 @@ void IslandView::loadCover()
     m_wave = waveOf(came, m_media.title + m_media.artist);
 }
 
+ui::Image IslandView::thumbFor(const std::string &path)
+{
+    for (const auto &one : m_thumbs)
+        if (one.first == path)
+            return one.second;
+    // Twice the block the row draws into, so the corners stay smooth at the display's
+    // scale. A file that cannot be read is cached as nothing rather than tried again on
+    // every frame the card is up.
+    const ui::Image came = roundedCover(ui::Image::fromFile(path), int(card::kShelfThumb * 2.0),
+                                        card::kShelfThumbRadius * 2.0);
+    if (m_thumbs.size() >= 8)
+        m_thumbs.erase(m_thumbs.begin());
+    m_thumbs.push_back({path, came});
+    return came;
+}
+
 double IslandView::playhead() const
 {
     if (m_media.lengthUs <= 0)
@@ -1433,12 +2160,17 @@ void IslandView::tickFocus(double seconds)
 
 void IslandView::pointerEnter()
 {
+    // The pointer coming near the band is the pair being looked at, which is the one
+    // expression they wear rather than wait for.
+    m_eyes.setNear(true);
+    m_eyes.noteActivity();
     if (onEntered)
         onEntered();
 }
 
 void IslandView::pointerLeave()
 {
+    m_eyes.setNear(false);
     if (onLeft)
         onLeft();
 }
@@ -1475,6 +2207,7 @@ void IslandView::showRail(double at)
 
 void IslandView::pointerPress(const ui::PointerEvent &event)
 {
+    m_eyes.noteActivity();
     m_press = Pressed::Nothing;
     m_pressIndex = -1;
     m_rail = -1;
@@ -1566,9 +2299,47 @@ void IslandView::pointerRelease(const ui::PointerEvent &event)
         build();
         return;
     case Pressed::Segment:
-        m_shelfSegment = index;
-        build();
+        setShelfSegment(index);
         return;
+    case Pressed::Toggle:
+        // Each pill asks the machine for the one thing it can actually be asked for. The
+        // island's own two — quiet and the companion — are the view's to answer, and the
+        // window is told either way because it is the window that talks to the settings.
+        switch (index) {
+        case 0:
+            if (onMute)
+                onMute();
+            break;
+        case 1:
+            if (onNightShift)
+                onNightShift();
+            break;
+        case 2:
+            // The pill answers at once, and the window is asked to make it so. Where the
+            // desktop has its own switch, what it says afterwards outranks this flip.
+            setQuiet(!m_quiet);
+            if (onQuiet)
+                onQuiet(m_quiet);
+            break;
+        case 3:
+            if (onEyes)
+                onEyes(!m_eyes.enabled());
+            break;
+        default:
+            break;
+        }
+        return;
+    case Pressed::Clip: {
+        // The row says which of the shelf's entries it was, so the whole thing goes back
+        // rather than what the card could fit: a snippet keeps its newlines, and a file is
+        // opened where it lives.
+        if (index < 0 || size_t(index) >= m_clipSlots.size())
+            return;
+        const Clip &one = m_clips[m_clipSlots[size_t(index)]];
+        if (onClipPicked)
+            onClipPicked(one.text, one.path, one.file);
+        return;
+    }
     case Pressed::Row:
         // A page's own row — the mark in a header's corner, a line of the System
         // page — is still the card's surface, so it falls to the tap below.
@@ -1612,6 +2383,10 @@ void IslandView::paint(ui::Painter &painter)
     if (!rim.isEmpty())
         painter.strokePath(rim, ink::text(material::kInnerBorderAlpha), 2.0 * material::kInnerBorder,
                            ui::LineCap::Round, ui::LineJoin::Round);
+
+    // The pair, which the band wears and a card does not: drawn before the card's ink so
+    // anything that comes up over them is the thing on top.
+    paintEyes(painter);
 
     // The card's ink, in the order it sits: the boxes, then what is drawn in them,
     // then the pictures, then the lines over all of it.

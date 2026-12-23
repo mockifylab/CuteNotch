@@ -17,8 +17,8 @@ using namespace cutefish;
 // settings-capture DIR
 //
 // Draws the settings page as it would sit on the desktop, in both appearances and for
-// every door in its sidebar, and writes one png each. A page whose ink nobody can see
-// until a session hands a socket over is a page nobody can review, so this makes the
+// every group its bar can switch to, and writes one png each. A page whose ink nobody can
+// see until a session hands a socket over is a page nobody can review, so this makes the
 // pictures to argue about.
 namespace {
 
@@ -28,14 +28,23 @@ struct Shot
 {
     const char *name;
     isle::Section section;
-    // Whether a notch answers on the bus, which is what the About page says plainly.
+    // Whether a notch answers on the bus, which is what the bar's state pill and the About
+    // page both say plainly.
     bool serving;
     // Whether an update check has come back, and what it found.
     bool checked;
+    // Whether the island is drawing at all, which is what the banner's picture dims for.
+    bool enabled = true;
+    // How the housing is cut, so the preview can be seen doing something other than the
+    // default in every picture.
+    int corner = 22;
+    bool ears = true;
 };
 
 const Shot kShots[] = {
-    {"island", isle::Section::Island, true, false},
+    {"island", isle::Section::Island, true, false, true, 22, true},
+    {"island-square", isle::Section::Island, true, false, true, 9, false},
+    {"island-hidden", isle::Section::Island, true, false, false, 22, true},
     {"modules", isle::Section::Modules, true, false},
     {"updates", isle::Section::Updates, true, true},
     {"about", isle::Section::About, true, false},
@@ -55,8 +64,14 @@ isle::IslandState say(Shot shot)
     state.indicator = true;
     state.shelf = true;
     state.shelfDays = 7;
-    state.height = 34;
+    state.eyes = true;
+    state.concave = true;
+    state.cornerRadius = 22;
+    state.height = 28;
     state.version = isle::kVersion;
+    state.enabled = shot.enabled;
+    state.cornerRadius = shot.corner;
+    state.concave = shot.ears;
     state.updateRepo = "mockifylab/CuteNotch";
     if (shot.checked)
         state.updateLine = "Version 0.2.0 is published, and this is " + state.version + ". "

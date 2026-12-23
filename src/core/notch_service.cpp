@@ -133,6 +133,8 @@ void NotchService::addMembers()
     addSwitch("peek", [this] { return m_config.peek(); }, &NotchConfig::setPeek);
     addSwitch("indicator", [this] { return m_config.indicator(); }, &NotchConfig::setIndicator);
     addSwitch("shelf", [this] { return m_config.shelf(); }, &NotchConfig::setShelf);
+    addSwitch("eyes", [this] { return m_config.eyes(); }, &NotchConfig::setEyes);
+    addSwitch("concave", [this] { return m_config.concave(); }, &NotchConfig::setConcave);
     addInteger("shelfDays", [this] { return m_config.shelfDays(); }, &NotchConfig::setShelfDays);
     addText("updateRepo", [this] { return m_config.updateRepo(); }, &NotchConfig::setUpdateRepo);
 
@@ -140,7 +142,7 @@ void NotchService::addMembers()
     // running the notch's own binary.
     m_object->addProperty("version", [] { return std::string(kVersion); });
 
-    // Two things a caller can ask the running island to do. Each answers with whether
+    // Three things a caller can ask the running island to do. Each answers with whether
     // it happened, because a notch started with --no-window has no card to open, and
     // one already checking has no second check to start.
     m_object->addMethod("openSettings", [this] {
@@ -150,6 +152,12 @@ void NotchService::addMembers()
         return true;
     });
     m_object->addMethod("checkUpdates", [this] { return onCheckUpdates ? onCheckUpdates() : false; });
+    m_object->addMethod("welcome", [this] {
+        if (!onWelcome)
+            return false;
+        onWelcome();
+        return true;
+    });
 
     // The menu bar owns this one, so it is read from here and never written.
     m_object->addProperty("height", [this] { return int32_t(m_height); });

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(isle-notch
-    VERSION 0.1.0
+    VERSION 2.0.0
     DESCRIPTION "A Dynamic Island for Cutefish, after the Isle Notch design"
     LANGUAGES CXX)
 
@@ -25,7 +25,11 @@ add_library(isle-core STATIC
     src/core/notch_service.cpp
     src/core/program_paths.cpp
     src/core/media_watcher.cpp
-    src/core/update_checker.cpp)
+    src/core/notification_store.cpp
+    src/core/clipboard_store.cpp
+    src/core/session_watcher.cpp
+    src/core/update_checker.cpp
+    src/island/companion_eyes.cpp)
 target_include_directories(isle-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(isle-core PUBLIC Cutefish::Toolkit)
 # The island says its own version on the settings page and compares it against
@@ -81,12 +85,17 @@ add_executable(isle-core-tests
     tests/spring_test.cpp
     tests/island_shape_test.cpp
     tests/island_layout_test.cpp
+    tests/island_view_test.cpp
+    tests/companion_eyes_test.cpp
     tests/notch_config_test.cpp
     tests/notch_service_test.cpp
     tests/media_watcher_test.cpp
+    tests/notification_store_test.cpp
+    tests/clipboard_store_test.cpp
     tests/update_checker_test.cpp
     tests/settings_view_test.cpp
     src/island/island_glyphs.cpp
+    src/island/island_view.cpp
     src/settings/settings_colors.cpp
     src/settings/settings_view.cpp)
 # Its own main, which makes the one headless application the page tests need.

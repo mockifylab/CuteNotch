@@ -39,6 +39,12 @@ public:
         bool peek = true;
         bool indicator = true;
         bool shelf = true;
+        // The companion: two eyes the band wears while nothing else is up, and the
+        // welcome it stretches into when the session comes back.
+        bool eyes = true;
+        // The concave ears where the housing meets the screen's edge. Off, the island
+        // is a rectangle hanging from the edge with its bottom corners rounded.
+        bool concave = true;
         int shelfDays = 7;
         // Where the island's releases are published, as "owner/name". Empty means
         // nobody has said yet, which the settings page says rather than guesses.
@@ -66,6 +72,8 @@ public:
     bool peek() const { return m_values.peek; }
     bool indicator() const { return m_values.indicator; }
     bool shelf() const { return m_values.shelf; }
+    bool eyes() const { return m_values.eyes; }
+    bool concave() const { return m_values.concave; }
     int shelfDays() const { return m_values.shelfDays; }
     const std::string &updateRepo() const { return m_values.updateRepo; }
 
@@ -93,6 +101,8 @@ public:
     std::optional<std::string> setPeek(bool value);
     std::optional<std::string> setIndicator(bool value);
     std::optional<std::string> setShelf(bool value);
+    std::optional<std::string> setEyes(bool value);
+    std::optional<std::string> setConcave(bool value);
     std::optional<std::string> setShelfDays(int value);
     std::optional<std::string> setUpdateRepo(const std::string &value);
 

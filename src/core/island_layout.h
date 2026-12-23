@@ -49,6 +49,12 @@ public:
     void setState(IslandState state);
     IslandState state() const { return m_state; }
 
+    // The welcome: the band stretched sideways along its own line, for the word the
+    // session says when it comes back. It is not a fourth state — the pointer still
+    // opens the card off it, and it never grows taller than the menu bar.
+    void setWelcome(bool on);
+    bool welcoming() const { return m_welcome; }
+
     // The room the card's page asks for, as shares of the page's expanded width and
     // of the design's proportion. The card morphs between them the same way it
     // morphs between states, because it is the same two springs.
@@ -107,6 +113,7 @@ private:
     double m_contentWidth = bar::kClockAloneWidth;
     double m_widthShare = 1.0;
     IslandState m_state = IslandState::Compact;
+    bool m_welcome = false;
     Spring m_width;
     Spring m_height;
     Spring m_radius;

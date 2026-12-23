@@ -106,6 +106,8 @@ void NotchConfig::apply(const cutefish::base::Settings &file, Values &came)
     came.peek = file.boolValue(key("peek"), came.peek);
     came.indicator = file.boolValue(key("indicator"), came.indicator);
     came.shelf = file.boolValue(key("shelf"), came.shelf);
+    came.eyes = file.boolValue(key("eyes"), came.eyes);
+    came.concave = file.boolValue(key("concave"), came.concave);
     const int64_t days = file.intValue(key("shelfDays"), came.shelfDays);
     if (days >= kLeastShelfDays && days <= kMostShelfDays)
         came.shelfDays = int(days);
@@ -138,6 +140,8 @@ void NotchConfig::reload()
              {"peek", m_values.peek, before.peek},
              {"indicator", m_values.indicator, before.indicator},
              {"shelf", m_values.shelf, before.shelf},
+             {"eyes", m_values.eyes, before.eyes},
+             {"concave", m_values.concave, before.concave},
          }) {
         if (now != was)
             changed.emit(name);
@@ -247,6 +251,22 @@ std::optional<std::string> NotchConfig::setShelf(bool value)
     m_values.shelf = value;
     write("shelf", boolText(value));
     changed.emit("shelf");
+    return std::nullopt;
+}
+
+std::optional<std::string> NotchConfig::setEyes(bool value)
+{
+    m_values.eyes = value;
+    write("eyes", boolText(value));
+    changed.emit("eyes");
+    return std::nullopt;
+}
+
+std::optional<std::string> NotchConfig::setConcave(bool value)
+{
+    m_values.concave = value;
+    write("concave", boolText(value));
+    changed.emit("concave");
     return std::nullopt;
 }
 

@@ -325,3 +325,105 @@ TEST(IslandLayout, TheInkStaysPutWhicheverBoxTheWindowHolds){
     EXPECT_DOUBLE_EQ(layout.originFor(room).y, layout.origin().y);
     EXPECT_DOUBLE_EQ(layout.inkOffsetFor(room).y, 0);
 }
+
+TEST(IslandLayout, ACollapseStaysCentredOnEveryFrame)
+{
+    IslandLayout layout;
+    layout.setOutput({1920, 1080});
+    layout.setState(IslandState::Expanded);
+    layout.snap();
+    const double screenMiddle = 1920 / 2.0;
+
+    // Letting the card go is a run of frames, not one step, and the room it held is
+    // given back only at the end. The middle of the ink may not move across any of
+    // them, or the island spends the last few frames of the close drifting to one side
+    // of the notch, which is what a collapsed band looks like when it lands wrong.
+    layout.setState(IslandState::Compact);
+    double widestRoom = layout.box().width;
+    for (int frame = 0; frame < 120 && layout.advance(1.0 / 60.0); ++frame) {
+        const cutefish::ui::SizeF held {widestRoom, layout.box().height};
+        for (const cutefish::ui::SizeF box : {layout.box(), held}) {
+            const double inkLeft = layout.originFor(box).x + layout.inkOffsetFor(box).x;
+            EXPECT_NEAR(inkLeft + layout.shape().size.width / 2.0, screenMiddle, 0.5)
+                    << "frame " << frame << " over a room of " << box.width;
+        }
+        widestRoom = std::max(widestRoom, layout.box().width);
+    }
+
+    ASSERT_TRUE(layout.settled());
+    const double left = layout.origin().x + layout.inkOffset().x;
+    EXPECT_NEAR(left + layout.shape().size.width / 2.0, screenMiddle, 0.001);
+    // Both edges came back the same distance, so the ears close together rather than
+    // one of them arriving early.
+    EXPECT_NEAR(left, 1920 - left - layout.shape().size.width, 0.001);
+}
+
+TEST(IslandLayout, AWelcomeStretchesTheBandAndStaysOnTheBarsLine)
+{
+    IslandLayout layout;
+    layout.setOutput({1920, 1080});
+    layout.setState(IslandState::Compact);
+    layout.snap();
+    const double idle = layout.shape().size.width;
+
+    // The word goes into the band, so the band goes wider and nothing else changes:
+    // still the menu bar's height, still the same corners, still the same ears.
+    layout.setWelcome(true);
+    run(layout, 2.0);
+    ASSERT_TRUE(layout.settled());
+    EXPECT_GT(layout.shape().size.width, idle);
+    EXPECT_DOUBLE_EQ(layout.shape().size.width, bar::kWelcomeWidth);
+    EXPECT_DOUBLE_EQ(layout.shape().size.height, bar::kHeight);
+    EXPECT_DOUBLE_EQ(layout.shape().radius, bar::kInBarRadius);
+    EXPECT_DOUBLE_EQ(layout.shape().shoulder, bar::kInBarShoulder);
+
+    // And it grew from both ends at once, which is the only way a band stretching to
+    // hold a word does not end up to one side of the notch it came out of.
+    const double left = layout.origin().x + layout.inkOffset().x;
+    EXPECT_NEAR(left, 1920 - left - layout.shape().size.width, 0.001);
+    EXPECT_NEAR(left + layout.shape().size.width / 2.0, 1920 / 2.0, 0.001);
+
+    // Letting go of the word takes the same width back the same way.
+    layout.setWelcome(false);
+    run(layout, 2.0);
+    EXPECT_DOUBLE_EQ(layout.shape().size.width, idle);
+}
+
+TEST(IslandLayout, AWelcomeUnderACardIsOnlyEverTheBand)
+{
+    IslandLayout layout;
+    layout.setOutput({1920, 1080});
+    layout.setState(IslandState::Expanded);
+    layout.snap();
+    const double wide = layout.shape().size.width;
+
+    // A card is already wider than the word, and the pair has no business pushing the
+    // housing about from behind it: the welcome leaves a card alone.
+    layout.setWelcome(true);
+    run(layout, 2.0);
+    EXPECT_DOUBLE_EQ(layout.shape().size.width, wide);
+    EXPECT_GT(layout.shape().size.height, bar::kHeight);
+}
+
+TEST(IslandLayout, TurningTheEarsOffHangsAPlainRectangle)
+{
+    NotchConfig::Values values = settings();
+    values.concave = false;
+    IslandLayout layout;
+    layout.setOutput({1920, 1080});
+    layout.setSettings(values);
+    layout.setState(IslandState::Compact);
+    layout.snap();
+    EXPECT_DOUBLE_EQ(layout.shape().shoulder, 0.0);
+
+    // The card too: the ears are the housing, and the housing is the same decision
+    // wherever the island happens to be.
+    layout.setState(IslandState::Expanded);
+    layout.snap();
+    EXPECT_DOUBLE_EQ(layout.shape().shoulder, 0.0);
+
+    values.concave = true;
+    layout.setSettings(values);
+    layout.snap();
+    EXPECT_GT(layout.shape().shoulder, 0.0);
+}

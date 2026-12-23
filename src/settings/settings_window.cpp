@@ -50,7 +50,7 @@ SettingsWindow::SettingsWindow(ui::Application &app)
     , m_updates(std::make_unique<UpdateChecker>(&app.loop()))
 {
     m_window->setTitle("CuteNotch");
-    m_window->setMinimumSize({SettingsView::kWidth, 520});
+    m_window->setMinimumSize({SettingsView::kWidth, 560});
     m_window->resize({SettingsView::kWidth, 600});
     // Under the key the island's own window keeps nothing; this one is worth remembering,
     // so a reopened page lands where it was left.
@@ -110,7 +110,14 @@ IslandState SettingsWindow::state() const
     out.peek = m_settings.boolean("peek");
     out.indicator = m_settings.boolean("indicator");
     out.shelf = m_settings.boolean("shelf");
+    out.eyes = m_settings.boolean("eyes");
+    out.concave = m_settings.boolean("concave");
     out.shelfDays = m_settings.integer("shelfDays");
+    // A notch that has never been asked for its corner says nothing, and 0 is not a radius
+    // the page may draw; the file's own value is what the island would start with anyway.
+    out.cornerRadius = m_settings.integer("cornerRadius");
+    if (out.cornerRadius <= 0)
+        out.cornerRadius = m_config.cornerRadius();
     out.version = m_settings.text("version");
     out.updateRepo = m_settings.text("updateRepo");
     out.updateLine = m_updateLine;

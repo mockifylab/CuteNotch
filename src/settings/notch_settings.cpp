@@ -27,13 +27,14 @@ std::string setterFor(const std::string &name)
 const std::vector<const char *> &NotchSettings::switchNames()
 {
     static const std::vector<const char *> kNames = {"enabled", "media",  "timers",    "assistant",
-                                                     "bot",     "peek",   "indicator", "shelf"};
+                                                     "bot",     "peek",   "indicator", "shelf",
+                                                     "eyes",    "concave"};
     return kNames;
 }
 
 const std::vector<const char *> &NotchSettings::numberNames()
 {
-    static const std::vector<const char *> kNames = {"shelfDays"};
+    static const std::vector<const char *> kNames = {"shelfDays", "cornerRadius"};
     return kNames;
 }
 
@@ -59,6 +60,9 @@ NotchSettings::NotchSettings(NotchConfig &config, cutefish::base::dbus::Connecti
     m_values["indicator"] = came.indicator ? "true" : "false";
     m_values["shelf"] = came.shelf ? "true" : "false";
     m_values["shelfDays"] = std::to_string(came.shelfDays);
+    m_values["eyes"] = came.eyes ? "true" : "false";
+    m_values["concave"] = came.concave ? "true" : "false";
+    m_values["cornerRadius"] = std::to_string(came.cornerRadius);
     m_values["updateRepo"] = came.updateRepo;
     m_values["version"] = kVersion;
 }

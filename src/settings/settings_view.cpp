@@ -6,7 +6,10 @@
 #include <cmath>
 #include <utility>
 
+#include "core/island_shape.h"
+#include "core/metrics.h"
 #include "core/notch_config.h"
+#include "core/update_checker.h"
 #include "island/island_glyphs.h"
 #include "settings/settings_colors.h"
 #include "ui/button.h"
@@ -14,6 +17,8 @@
 #include "ui/event.h"
 #include "ui/label.h"
 #include "ui/painter.h"
+#include "ui/path.h"
+#include "ui/segmented_control.h"
 #include "ui/slider.h"
 #include "ui/switch.h"
 #include "ui/text_field.h"
@@ -24,35 +29,49 @@ namespace cutefish::isle {
 
 namespace {
 
-// The sidebar's doors, in the order the page shows them.
-struct Door
-{
-    const char *name;
-    Glyph mark;
-    Section section;
-};
+// The switcher's four buttons, in the order it shows them.
+const char *const kTabs[] = {"Island", "Modules", "Updates", "About"};
 
-const Door kDoors[] = {
-    {"Island", Glyph::Island, Section::Island},
-    {"Modules", Glyph::Grid, Section::Modules},
-    {"Updates", Glyph::Cloud, Section::Updates},
-    {"About", Glyph::Info, Section::About},
-};
-
-constexpr double kRowWithNote = 52;
-constexpr double kRowPlain = 42;
+constexpr double kRowWithNote = 50;
+constexpr double kRowPlain = 40;
 constexpr double kTitleSize = 21;
 constexpr double kWordsSize = 13;
 constexpr double kNoteSize = 11.5;
+// The bar's badge, and the height of the pills its words sit in.
+constexpr double kBadgeSize = 30;
+constexpr double kPillHeight = 22;
+// Only a fallback: the header says how wide its buttons are once it has been laid out.
+constexpr double kButtonsRoom = 96;
+constexpr double kBannerPad = 22;
+// The banner's picture of the screen, and how much larger than the screen's own line it is
+// drawn, since a band 28 pixels tall says nothing about the corner it is cut with. The scale
+// keeps the band a part of the screen it is cut into rather than the whole of it.
+constexpr double kPreviewWidth = 296;
+constexpr double kPreviewHeight = 92;
+constexpr double kPreviewScale = 1.35;
+// The room a card keeps inside its own edges, and under its heading.
+constexpr double kCardPad = 16;
+// What the pair of buttons and the number between them take, which is what the row keeps
+// clear of its words.
+constexpr double kStepButton = 26;
+constexpr double kStepGap = 7;
 
-ui::Color ink(ui::ColorId id)
+// The colour a name stands for in the session's appearance. Said `shade` rather than
+// `ink` because the island's own palette of fixed colours is called `ink`.
+ui::Color shade(ui::ColorId id)
 {
     return ui::ColorProvider::current().get(id);
 }
 
-ui::Color ink(SettingsColor id)
+ui::Color shade(SettingsColor id)
 {
     return ui::ColorProvider::current().get(id);
+}
+
+// How wide the words a row reads out are, which is what the pill drawn around them is.
+double readingWidth(ui::Label *words)
+{
+    return std::max(30.0, words->sizeHint().width);
 }
 
 } // namespace
@@ -65,15 +84,21 @@ SettingsView::SettingsView()
     m_bar = addChild<ui::WindowHeader>(kHeaderHeight);
     m_bar->setContentUnderButtons(true);
 
-    // The sidebar's head: what the application is, and which build of it this is.
-    m_brand = putText("CuteNotch", 14, 600, ui::ColorId::Text);
-    m_release = putText("Island 0.1.0", kNoteSize, 400, ui::ColorId::DisabledText);
-    for (const Door &door : kDoors)
-        m_doors.push_back(putText(door.name, kWordsSize, 500, ui::ColorId::Text));
+    // The bar's parts, left to right: what the application is and which build of it this
+    // is, the switcher between the groups, and whether an island is answering.
+    m_brand = putText("CuteNotch", 13.5, 650, ui::ColorId::Text);
+    m_version = putText(kVersion, 11, 500, ui::ColorId::DisabledText);
+    m_status = putText("Active", 11.5, 500, ui::ColorId::Text);
 
-    m_title = putText("Island", kTitleSize, 700, ui::ColorId::Text);
-    m_subtitle = putText("The notch along the top edge of the screen.", kWordsSize, 400,
-                         ui::ColorId::DisabledText, true);
+    m_tabs = addChild<ui::SegmentedControl>(
+            std::vector<std::string> {kTabs[0], kTabs[1], kTabs[2], kTabs[3]});
+    m_tabs->setName("sections");
+    m_tabs->setContentHeight(24);
+    m_tabs->setFontSize(12);
+    m_tabs->setTrackColor(ui::withAlpha(ui::ColorId::Text, 0.06));
+    m_tabs->onCurrentChanged = [this](int index) {
+        setSection(static_cast<Section>(std::clamp(index, 0, int(kSectionCount) - 1)));
+    };
 
     buildIsland();
     buildModules();
@@ -97,11 +122,26 @@ ui::Label *SettingsView::putText(const std::string &text, double size, int weigh
     return word;
 }
 
-SettingsView::Row &SettingsView::addRow(Section section, size_t card, const std::string &name,
+size_t SettingsView::addCard(Section section, int column, const std::string &heading)
+{
+    Card card;
+    card.section = section;
+    card.column = column;
+    card.heading = putText(heading, 12, 650, ui::ColorId::Text);
+    m_cards.push_back(std::move(card));
+    return m_cards.size() - 1;
+}
+
+void SettingsView::setCaption(size_t card, const std::string &words)
+{
+    if (card < m_cards.size())
+        m_cards[card].caption = putText(words, kNoteSize, 400, ui::ColorId::DisabledText, true);
+}
+
+SettingsView::Row &SettingsView::addRow(size_t card, const std::string &name,
                                         const std::string &title, const std::string &note)
 {
     Row row;
-    row.section = section;
     row.card = card;
     row.name = name;
     row.title = putText(title, kWordsSize + 0.5, 500, ui::ColorId::Text);
@@ -123,31 +163,80 @@ void SettingsView::makeToggle(Row &row)
     };
 }
 
+ui::Label *SettingsView::makeReading(Row &row, const std::string &words)
+{
+    row.reading = putText(words, kWordsSize, 500, ui::ColorId::DisabledText);
+    row.reading->setTextAlignment(ui::Label::TextAlignment::Center);
+    // Named for the row it answers for, so a test or a capture can ask for the number a row
+    // says rather than for the row's own title.
+    row.reading->setName(row.title->text() + " reading");
+    return row.reading;
+}
+
+void SettingsView::makeStepper(Row &row, int IslandState::*member, int least, int most)
+{
+    makeReading(row, std::to_string(m_state.*member));
+    row.less = addChild<ui::Button>(std::string {"−"});
+    row.more = addChild<ui::Button>(std::string {"+"});
+    row.less->setName(row.name + "-less");
+    row.more->setName(row.name + "-more");
+    const std::string name = row.name;
+    // The step is asked of the value the island says it holds rather than of a number kept
+    // here, so a write the island turned down cannot leave the row somewhere else.
+    auto step = [this, name, member, least, most](int by) {
+        const int next = std::clamp(m_state.*member + by, least, most);
+        if (next != m_state.*member && onNumber)
+            onNumber(name, next);
+    };
+    row.less->onClicked = [step] { step(-1); };
+    row.more->onClicked = [step] { step(1); };
+}
+
 void SettingsView::buildIsland()
 {
-    Row &shown = addRow(Section::Island, 0, "enabled", "Show the island",
-                        "The band along the top edge, and the card it opens into.");
-    makeToggle(shown);
+    m_banners[size_t(Section::Island)] = {
+        putText("Island Behavior", kTitleSize, 700, ui::ColorId::Text),
+        putText("What the band along the top edge of the screen does, and how it is cut.",
+                kWordsSize, 400, ui::ColorId::DisabledText, true),
+    };
 
-    Row &peek = addRow(Section::Island, 0, "peek", "Peek on hover",
-                       "The card leans out while the pointer rests on the band.");
-    makeToggle(peek);
+    m_sight = addCard(Section::Island, 0, "Visibility & Triggers");
+    makeToggle(addRow(m_sight, "enabled", "Show the island",
+                      "The band along the top edge, and the card it opens into."));
+    makeToggle(addRow(m_sight, "peek", "Peek on hover",
+                      "The card leans out while the pointer rests on the band."));
+    makeToggle(addRow(m_sight, "indicator", "Status mark",
+                      "The small light that says something is on the island."));
+    makeToggle(addRow(m_sight, "eyes", "Companion eyes",
+                      "Two eyes the band wears while nothing else is up."));
+    setCaption(m_sight, "What is put away here is put away on the band as well, not only "
+                        "hidden behind something else.");
 
-    Row &mark = addRow(Section::Island, 1, "indicator", "Status mark",
-                       "The small light that says something is on the island.");
-    makeToggle(mark);
-    mark.caption = putText("The band is the menu bar's own height, which the island draws "
-                           "to rather than decides.",
-                           kNoteSize, 400, ui::ColorId::DisabledText, true);
-
-    Row &band = addRow(Section::Island, 2, {}, "Band height");
-    band.reading = putText("34 px", kWordsSize, 400, ui::ColorId::DisabledText);
-    band.reading->setTextAlignment(ui::Label::TextAlignment::Right);
+    m_shape = addCard(Section::Island, 1, "Geometry & Dimensions");
+    Row &band = addRow(m_shape, {}, "Band height",
+                       "The menu bar's own, drawn to rather than decided.");
+    m_bandWords = makeReading(band, std::to_string(m_state.height) + " px");
+    Row &corner = addRow(m_shape, "cornerRadius", "Corner radius",
+                         "How round the housing is, in pixels.");
+    makeStepper(corner, &IslandState::cornerRadius, NotchConfig::kLeastCornerRadius,
+                NotchConfig::kMostCornerRadius);
+    makeToggle(addRow(m_shape, "concave", "Concave ears",
+                      "The shoulders where the housing meets the screen's edge."));
+    setCaption(m_shape, "The band's height belongs to the menu bar, so this page only reads it "
+                        "out. How round the housing is, and whether it is cut with ears, are "
+                        "the island's own to change.");
 }
 
 void SettingsView::buildModules()
 {
-    struct
+    m_banners[size_t(Section::Modules)] = {
+        putText("Modules", kTitleSize, 700, ui::ColorId::Text),
+        putText("Which of the island's pages the card holds, and what the shelf keeps.",
+                kWordsSize, 400, ui::ColorId::DisabledText, true),
+    };
+
+    m_pages = addCard(Section::Modules, 0, "Pages in the card");
+    struct Module
     {
         const char *name;
         const char *title;
@@ -158,21 +247,20 @@ void SettingsView::buildModules()
         {"assistant", "Assistant", "What the island says when it is asked."},
         {"bot", "Bot", "Messages from the bot the island is wired to."},
     };
-    for (size_t i = 0; i < std::size(kModules); ++i) {
-        Row &row = addRow(Section::Modules, 0, kModules[i].name, kModules[i].title, kModules[i].note);
-        makeToggle(row);
-    }
+    for (const Module &one: kModules)
+        makeToggle(addRow(m_pages, one.name, one.title, one.note));
+    setCaption(m_pages, "A page that is off here is taken out of the strip's row as well as "
+                        "emptied of what it holds.");
 
-    Row &shelf = addRow(Section::Modules, 1, "shelf", "Shelf");
-    makeToggle(shelf);
-
-    Row &days = addRow(Section::Modules, 1, "shelfDays", "Days kept");
+    m_held = addCard(Section::Modules, 1, "The shelf");
+    makeToggle(addRow(m_held, "shelf", "Shelf",
+                      "What the island was shown, kept to be taken up again."));
+    Row &days = addRow(m_held, "shelfDays", "Days kept");
     days.level = addChild<ui::Slider>();
     days.level->setRange(NotchConfig::kLeastShelfDays, NotchConfig::kMostShelfDays);
     days.level->setStepSize(1);
     days.level->setStepped(false);
-    days.reading = putText("7 days", kWordsSize, 500, ui::ColorId::DisabledText);
-    days.reading->setTextAlignment(ui::Label::TextAlignment::Right);
+    days.reading = makeReading(days, std::to_string(m_state.shelfDays) + " days");
     days.level->onMoved = [this, reading = days.reading](double value) {
         const int kept = int(std::lround(value));
         m_state.shelfDays = kept;
@@ -183,15 +271,19 @@ void SettingsView::buildModules()
         if (onNumber)
             onNumber("shelfDays", kept);
     };
-    days.caption = putText("The shelf holds what the island was shown, for this long. What "
-                           "is switched off here is left out of the card as well as off the "
-                           "shelf.",
-                           kNoteSize, 400, ui::ColorId::DisabledText, true);
+    setCaption(m_held, "The shelf holds what the island was shown, for this long.");
 }
 
 void SettingsView::buildUpdates()
 {
-    Row &repo = addRow(Section::Updates, 0, "updateRepo", "Releases at");
+    m_banners[size_t(Section::Updates)] = {
+        putText("Updates", kTitleSize, 700, ui::ColorId::Text),
+        putText("Where the island looks for a newer release of itself, and what it asked for.",
+                kWordsSize, 400, ui::ColorId::DisabledText, true),
+    };
+
+    m_where = addCard(Section::Updates, 0, "Where to look");
+    Row &repo = addRow(m_where, "updateRepo", "Releases at");
     repo.field = addChild<ui::TextField>();
     repo.field->setPlaceholder("owner/name");
     repo.field->setMaximumLength(size_t(NotchConfig::kMostUpdateRepoLength));
@@ -200,36 +292,47 @@ void SettingsView::buildUpdates()
         if (onText)
             onText("updateRepo", field->text());
     };
-    repo.caption = putText("Where the island's published releases are, as owner/name. The "
-                           "island only ever asks that repository what its latest is; it "
-                           "downloads nothing and installs nothing.",
-                           kNoteSize, 400, ui::ColorId::DisabledText, true);
+    setCaption(m_where, "Where the island's published releases are, as owner/name. The island "
+                        "only ever asks that repository what its latest is; it downloads nothing "
+                        "and installs nothing.");
 
-    m_updateLine = putText("", kWordsSize, 400, ui::ColorId::DisabledText, true);
-}
-
-void SettingsView::buildAbout()
-{
-    m_aboutTitle = putText("CuteNotch", 22, 700, ui::ColorId::Text);
-    m_aboutTitle->setTextAlignment(ui::Label::TextAlignment::Center);
-    m_aboutVersion = putText("Island 0.1.0", kWordsSize, 400, ui::ColorId::DisabledText);
-    m_aboutVersion->setTextAlignment(ui::Label::TextAlignment::Center);
-    m_aboutState = putText("The island is up and drawing.", kWordsSize, 400, ui::ColorId::Text, true);
-    m_aboutState->setTextAlignment(ui::Label::TextAlignment::Center);
-    m_aboutLicense = putText("BSD-3-Clause · A dynamic island for the Cutefish desktop", kNoteSize,
-                            400, ui::ColorId::DisabledText, true);
-    m_aboutLicense->setTextAlignment(ui::Label::TextAlignment::Center);
-
+    m_answer = addCard(Section::Updates, 1, "The last answer");
     m_check = addChild<ui::Button>("Check for Update");
+    m_check->setName("check");
     m_check->onClicked = [this] {
         if (onCheckUpdates)
             onCheckUpdates();
     };
+    m_updateLine = putText("", kWordsSize, 400, ui::ColorId::DisabledText, true);
+    m_updateLine->setName("update-line");
+}
+
+void SettingsView::buildAbout()
+{
+    m_banners[size_t(Section::About)] = {
+        putText("About", kTitleSize, 700, ui::ColorId::Text),
+        putText("What this island is, and whether it is running.", kWordsSize, 400,
+                ui::ColorId::DisabledText, true),
+    };
+
+    m_build = addCard(Section::About, 0, "This build");
+    m_versionWords = makeReading(addRow(m_build, {}, "Version"), kVersion);
+    m_licenseWords = makeReading(addRow(m_build, {}, "Licence"), "BSD-3-Clause");
+    m_releaseWords = makeReading(addRow(m_build, {}, "Releases"), "not named");
+    setCaption(m_build, "The island is an application of its own, drawn with the same toolkit "
+                        "the desktop's shell is: Skia for the ink, and the session's own bus for "
+                        "what the band says.");
+
+    m_running = addCard(Section::About, 1, "Running now");
+    m_runningWords = makeReading(addRow(m_running, {}, "On the bus"), "answering");
     m_start = addChild<ui::Button>("Start the island");
+    m_start->setName("start");
     m_start->onClicked = [this] {
         if (onStartIsland)
             onStartIsland();
     };
+    setCaption(m_running, "With nobody on the bus this page writes the island's own file, which "
+                          "takes effect when it next starts.");
 }
 
 void SettingsView::setSection(Section section)
@@ -237,6 +340,11 @@ void SettingsView::setSection(Section section)
     if (section == m_section)
         return;
     m_section = section;
+    // Asked from outside — a capture, a test, a keyboard move through the switcher — the
+    // plate has to be where the group is, so it slides rather than jumps.
+    if (m_tabs)
+        m_tabs->setCurrentIndex(int(section), true);
+    sync();
     requestPaint();
 }
 
@@ -250,7 +358,8 @@ void SettingsView::setState(const IslandState &state)
 void SettingsView::sync()
 {
     const IslandState &state = m_state;
-    m_release->setText("Island " + state.version);
+    m_version->setText(state.version);
+    m_status->setText(state.serving ? "Active" : "Not running");
 
     for (Row &row : m_rows) {
         if (row.name == "enabled" && row.toggle)
@@ -259,6 +368,10 @@ void SettingsView::sync()
             row.toggle->setChecked(state.peek);
         else if (row.name == "indicator" && row.toggle)
             row.toggle->setChecked(state.indicator);
+        else if (row.name == "eyes" && row.toggle)
+            row.toggle->setChecked(state.eyes);
+        else if (row.name == "concave" && row.toggle)
+            row.toggle->setChecked(state.concave);
         else if (row.name == "media" && row.toggle)
             row.toggle->setChecked(state.media);
         else if (row.name == "timers" && row.toggle)
@@ -277,78 +390,71 @@ void SettingsView::sync()
                 row.level->setEnabled(state.shelf);
                 row.title->setEnabled(state.shelf);
             }
-            if (row.reading)
+            if (row.reading) {
                 row.reading->setText(std::to_string(state.shelfDays)
                                      + (state.shelfDays == 1 ? " day" : " days"));
-            if (row.reading)
                 row.reading->setEnabled(state.shelf);
+            }
+        } else if (row.name == "cornerRadius") {
+            if (row.reading)
+                row.reading->setText(std::to_string(state.cornerRadius) + " px");
+            // A number at its bound has no step left in that direction, so the button that
+            // would take it there is put away rather than left to do nothing.
+            if (row.less)
+                row.less->setEnabled(state.cornerRadius > NotchConfig::kLeastCornerRadius);
+            if (row.more)
+                row.more->setEnabled(state.cornerRadius < NotchConfig::kMostCornerRadius);
         } else if (row.name == "updateRepo") {
             if (row.field && row.field->text() != state.updateRepo)
                 row.field->setText(state.updateRepo);
-        } else if (row.section == Section::Island && row.reading) {
-            row.reading->setText(std::to_string(state.height) + " px");
         }
     }
 
-    const bool about = m_section == Section::About;
-    const bool updates = m_section == Section::Updates;
+    m_bandWords->setText(std::to_string(state.height) + " px");
+    m_versionWords->setText(state.version);
+    m_releaseWords->setText(state.updateRepo.empty() ? "not named" : state.updateRepo);
+    m_runningWords->setText(state.serving ? "answering" : "nobody to ask");
 
+    const bool updates = m_section == Section::Updates;
     if (m_check) {
         m_check->setText(state.checking ? "Checking…" : "Check for Update");
         m_check->setEnabled(!state.checking);
         m_check->setVisible(updates);
     }
-    if (m_start)
-        m_start->setVisible(!state.serving);
     if (m_updateLine) {
         m_updateLine->setText(state.updateLine);
         m_updateLine->setVisible(updates && !state.updateLine.empty());
     }
-    if (m_aboutState) {
-        m_aboutState->setText(state.serving
-                                      ? "The island is up, and this page speaks to it."
-                                      : "No island is running. What you set here is written "
-                                        "to the island's own file and takes effect when it "
-                                        "starts.");
-    }
-    if (m_aboutVersion)
-        m_aboutVersion->setText("Island " + state.version);
-    if (m_aboutLicense) {
-        m_aboutLicense->setText(state.updateRepo.empty()
-                                        ? "BSD-3-Clause · releases are not named yet"
-                                        : "BSD-3-Clause · releases at github.com/"
-                                                  + state.updateRepo);
-    }
+    // The button is the page's way out of a machine with no island on it, so it is said once,
+    // on the group that talks about whether the thing is running at all.
+    if (m_start)
+        m_start->setVisible(m_section == Section::About && !state.serving);
 
-    if (m_title)
-        m_title->setText(kDoors[size_t(m_section)].name);
-    if (m_subtitle) {
-        static const char *kSubtitles[] = {
-            "What the notch does, and how much of the top edge it keeps.",
-            "Which of the island's pages the card holds.",
-            "Where the island looks for a newer release of itself.",
-            "What this island is, and whether it is running.",
-        };
-        m_subtitle->setText(kSubtitles[size_t(m_section)]);
+    for (const Banner &banner : m_banners) {
+        banner.title->setVisible(false);
+        banner.note->setVisible(false);
+    }
+    m_banners[size_t(m_section)].title->setVisible(true);
+    m_banners[size_t(m_section)].note->setVisible(true);
+    for (Card &card : m_cards) {
+        const bool mine = card.section == m_section;
+        card.heading->setVisible(mine);
+        if (card.caption)
+            card.caption->setVisible(mine);
     }
     for (Row &row : m_rows) {
-        const bool mine = row.section == m_section;
+        const bool mine = m_cards[row.card].section == m_section;
         for (ui::View *part : {static_cast<ui::View *>(row.title),
                                static_cast<ui::View *>(row.footnote),
                                static_cast<ui::View *>(row.toggle),
                                static_cast<ui::View *>(row.level),
                                static_cast<ui::View *>(row.field),
                                static_cast<ui::View *>(row.reading),
-                               static_cast<ui::View *>(row.caption)}) {
+                               static_cast<ui::View *>(row.less),
+                               static_cast<ui::View *>(row.more)}) {
             if (part)
                 part->setVisible(mine);
         }
-    }
-    for (ui::Label *word : m_doors)
-        word->setWeight(word == m_doors[size_t(m_section)] ? 600 : 500);
-    for (ui::Label *word : {m_aboutTitle, m_aboutVersion, m_aboutState, m_aboutLicense}) {
-        if (word)
-            word->setVisible(about);
     }
 }
 
@@ -359,212 +465,312 @@ void SettingsView::layout()
 
 void SettingsView::place()
 {
-    const double page = kSidebarWidth;
-    m_bar->setGeometry({0, 0, geometry().width, kHeaderHeight});
-    const double x0 = page + kMargin;
-    const double cardWidth = std::max(0.0, geometry().width - page - 2 * kMargin);
+    const double wide = geometry().width;
+    m_bar->setGeometry({0, 0, wide, kHeaderHeight});
+    // The header says how much room its buttons took once it has been laid out; the first
+    // pass has nothing to go on but the room they need in any appearance.
+    const double lead = std::max(kButtonsRoom, m_bar->leadingInset() + 6.0);
 
-    // The sidebar's head under the window's buttons, then its doors.
-    const double brand = kHeaderHeight + 8;
-    m_brand->setGeometry({kBrandInset + 42, brand + 2, page - kBrandInset - 42 - 12, 18});
-    m_release->setGeometry({kBrandInset + 42, brand + 20, page - kBrandInset - 42 - 12, 15});
-    for (size_t i = 0; i < m_doors.size(); ++i)
-        m_doors[i]->setGeometry(sidebarItemRect(i).adjusted(34, 0, 0, 0));
+    // The bar: badge, name, its build, then the switcher in what is left of the middle, and
+    // the island's own state at the far end. The window's buttons are drawn over the page, so
+    // the bar's own parts start clear of them.
+    m_badge = {lead, (kHeaderHeight - kBadgeSize) / 2.0, kBadgeSize, kBadgeSize};
+    const double named = m_badge.right() + 10;
+    // The name takes its own width and no more, so the build's pill sits beside it rather
+    // than a field's worth away.
+    const double brandWidth = std::max(60.0, m_brand->sizeHint().width);
+    m_brand->setGeometry({named, 0, brandWidth, kHeaderHeight});
+    const double versionWidth = m_version->sizeHint().width + 18;
+    m_versionPill = {named + brandWidth + 10, (kHeaderHeight - kPillHeight) / 2.0, versionWidth,
+                     kPillHeight};
+    m_version->setGeometry({m_versionPill.x + 9, m_versionPill.y, m_versionPill.width - 18,
+                            m_versionPill.height});
 
-    m_title->setGeometry({x0, kHeaderHeight + 14, cardWidth, 28});
-    m_subtitle->setGeometry({x0, kHeaderHeight + 44, cardWidth, 18});
-    double top = kHeaderHeight + 44 + 18 + 18;
+    // The dot has its own room at the pill's left end, so the words never stand on it.
+    constexpr double kDotRoom = 9 + 7 + 9;
+    const double statusWidth = kDotRoom + m_status->sizeHint().width + 11;
+    m_statusPill = {wide - kMargin - statusWidth, (kHeaderHeight - kPillHeight) / 2.0, statusWidth,
+                    kPillHeight};
+    m_status->setGeometry({m_statusPill.x + kDotRoom, m_statusPill.y, statusWidth - kDotRoom - 11,
+                           m_statusPill.height});
 
-    m_groups.clear();
-    size_t begun = size_t(-1);
-    for (Row &row : m_rows) {
-        if (row.section != m_section)
-            continue;
-        if (row.card != begun) {
-            begun = row.card;
-            m_groups.push_back({});
-            m_groups.back().box = {x0, top, cardWidth, 0};
+    // The switcher's own width, which is the widest button times how many there are: the
+    // toolkit shares the width it is given equally, so a control sized to the sum of the
+    // words it says would elide every button but the longest. Each button keeps a little room
+    // past its own word, so the plate reads as a plate rather than as an underline.
+    constexpr double kTabSlack = 14;
+    ui::SizeF tabs = m_tabs->sizeHint();
+    double widest = 0;
+    double summed = 0;
+    for (size_t index = 0; index < m_tabs->count(); ++index) {
+        const double one = m_tabs->implicitItemWidth(index);
+        widest = std::max(widest, one);
+        summed += one;
+    }
+    tabs.width += (widest + kTabSlack) * double(m_tabs->count()) - summed;
+    const double centre = (wide - tabs.width) / 2.0;
+    const double least = m_versionPill.right() + 22;
+    const double most = m_statusPill.x - tabs.width - 22;
+    m_tabs->setGeometry({std::clamp(centre, least, std::max(least, most)),
+                         (kHeaderHeight - tabs.height) / 2.0, tabs.width, tabs.height});
+
+    // The banner across the top of the group: its words on the left, and the island drawn
+    // from the same state on the right.
+    const double contentW = std::max(0.0, wide - 2 * kMargin);
+    const ui::RectF banner {kMargin, kHeaderHeight + 18, contentW, kBannerHeight};
+    m_banner[size_t(m_section)] = banner;
+    Banner &shown = m_banners[size_t(m_section)];
+    const double said = banner.width - 2 * kBannerPad - kPreviewWidth - 22;
+    shown.title->setGeometry({banner.x + kBannerPad, banner.y + 22, said, 26});
+    shown.note->setGeometry({banner.x + kBannerPad, banner.y + 52, said, 46});
+
+    // Two columns of cards under the banner, each filling downwards on its own.
+    const double columnW = (contentW - kCardGap) / 2.0;
+    for (int column = 0; column < 2; ++column) {
+        double top = banner.bottom() + kCardGap;
+        for (size_t index = 0; index < m_cards.size(); ++index) {
+            Card &card = m_cards[index];
+            if (card.section != m_section || card.column != column)
+                continue;
+            card.box = {kMargin + column * (columnW + kCardGap), top, columnW, 0};
+            card.heading->setGeometry({card.box.x + kCardPad, card.box.y + 14,
+                                       card.box.width - 2 * kCardPad, 16});
+            double axis = card.box.y + 14 + 16 + 10;
+
+            for (Row &row : m_rows) {
+                if (row.card != index || m_cards[row.card].section != m_section)
+                    continue;
+                const double height = row.footnote ? kRowWithNote : kRowPlain;
+                row.box = {card.box.x, axis, card.box.width, height};
+                axis += height;
+                placeControl(row, card.box.width - 2 * kCardPad);
+            }
+
+            card.box.height = axis - card.box.y + 14;
+            // The card's own words are said under it, not in it: the box ends where its rows
+            // do, and the next card in the column starts clear of what has been said.
+            double below = card.box.bottom();
+            if (card.caption)
+                below += 10 + card.caption->sizeHint().height;
+            top = below + kCardGap;
         }
-        Group &group = m_groups.back();
-        const double height = row.footnote ? kRowWithNote : kRowPlain;
-        row.box = {group.box.x, group.box.y + group.box.height, group.box.width, height};
-        group.box.height += height;
-
-        const double controlRight = row.box.right() - 16;
-        double wordsWidth = row.box.width - 32;
-        ui::SizeF control;
-        if (row.toggle)
-            control = row.toggle->sizeHint();
-        else if (row.level)
-            control = {190, row.level->sizeHint().height};
-        else if (row.field)
-            control = {220, row.field->sizeHint().height};
-        else if (row.reading)
-            control = {row.reading->sizeHint().width, 18};
-        if (control.width > 0)
-            wordsWidth -= control.width + 16;
-
-        const double titleTop = row.footnote ? row.box.y + 10 : row.box.y;
-        const double titleHeight = row.footnote ? 18 : row.box.height;
-        row.title->setGeometry({row.box.x + 16, titleTop, wordsWidth, titleHeight});
-        if (row.footnote)
-            row.footnote->setGeometry({row.box.x + 16, row.box.y + 28, wordsWidth, 16});
-        if (row.toggle)
-            row.toggle->setGeometry({controlRight - control.width,
-                                     row.box.y + (row.box.height - control.height) / 2.0,
-                                     control.width, control.height});
-        if (row.reading && !row.level)
-            row.reading->setGeometry({controlRight - control.width,
-                                      row.box.y + (row.box.height - 18) / 2.0, control.width, 18});
-        if (row.level) {
-            const double reading = row.reading ? 62 : 0;
-            row.level->setGeometry({controlRight - reading - control.width,
-                                    row.box.y + (row.box.height - control.height) / 2.0,
-                                    control.width, control.height});
-            if (row.reading)
-                row.reading->setGeometry({controlRight - reading, row.box.y + 12, reading, 18});
-        }
-        if (row.field)
-            row.field->setGeometry({controlRight - control.width,
-                                    row.box.y + (row.box.height - control.height) / 2.0,
-                                    control.width, control.height});
-        if (row.caption) {
-            const ui::SizeF hint = row.caption->sizeHint();
-            row.caption->setGeometry({row.box.x + 2, group.box.bottom() + 10, row.box.width - 4,
-                                      hint.height});
-            group.box.height += 10 + hint.height;
-        }
-        top = group.box.bottom() + kCardGap;
     }
 
-    if (m_section == Section::Updates && m_check) {
-        const ui::SizeF hint = m_check->sizeHint();
-        m_check->setGeometry({x0, top, hint.width, std::max(hint.height, 30.0)});
-        top += std::max(hint.height, 30.0) + 14;
-        if (m_updateLine) {
+    // The two buttons that live in a card rather than on a row, and the answer the check
+    // leaves under itself. Both work outwards from the card's top, so they are placed before
+    // the cards say their own words underneath.
+    Card &answer = m_cards[m_answer];
+    if (m_check && m_section == Section::Updates) {
+        const double tall = std::max(m_check->sizeHint().height, 30.0);
+        m_check->setGeometry({answer.box.x + kCardPad, answer.box.y + 44,
+                              std::max(m_check->sizeHint().width, 160.0), tall});
+        double held = answer.box.y + 44 + tall + 12;
+        if (m_updateLine && !state().updateLine.empty()) {
             const ui::SizeF said = m_updateLine->sizeHint();
-            m_updateLine->setGeometry({x0, top, cardWidth, std::max(said.height, 18.0)});
+            m_updateLine->setGeometry({answer.box.x + kCardPad, held,
+                                       answer.box.width - 2 * kCardPad, std::max(said.height, 18.0)});
+            held += std::max(said.height, 18.0) + 10;
         }
+        answer.box.height = std::max(answer.box.height, held - answer.box.y + 14);
     }
-
-    if (m_section == Section::About) {
-        const double centre = page + (geometry().width - page) / 2.0;
-        const double column = std::min(cardWidth, 420.0);
-        // The plate hangs under the header's words, not over them, and everything else
-        // falls out of it in turn.
-        m_aboutPlate = {centre - 38, kHeaderHeight + 64, 76, 76};
-        double y = m_aboutPlate.bottom() + 20;
-        m_aboutTitle->setGeometry({centre - column / 2.0, y, column, 30});
-        y += 38;
-        m_aboutVersion->setGeometry({centre - column / 2.0, y, column, 18});
-        y += 34;
-        m_aboutState->setGeometry({centre - column / 2.0, y, column, 46});
-        y += 58;
+    Card &running = m_cards[m_running];
+    if (m_start && m_section == Section::About && !state().serving) {
         const ui::SizeF hint = m_start->sizeHint();
-        m_start->setGeometry({centre - hint.width / 2.0, y, hint.width, std::max(hint.height, 30.0)});
-        if (!m_state.serving)
-            y += hint.height + 20;
-        m_aboutLicense->setGeometry({centre - column / 2.0, y, column, 32});
+        const double tall = std::max(hint.height, 30.0);
+        running.box.height += tall + 12;
+        m_start->setGeometry({running.box.x + kCardPad, running.box.bottom() - 12 - tall,
+                              std::max(hint.width, 170.0), tall});
+    }
+    // Said last: a card that carries a button rather than a row is only as tall as it ends up
+    // being once that button has been put where it goes.
+    for (const Card &card : m_cards) {
+        if (card.section != m_section || !card.caption)
+            continue;
+        card.caption->setGeometry({card.box.x + 2, card.box.bottom() + 10, card.box.width - 4,
+                                   card.caption->sizeHint().height});
     }
 }
 
-ui::RectF SettingsView::sidebarItemRect(size_t index) const
+void SettingsView::placeControl(Row &row, double inside)
 {
-    const double top = kHeaderHeight + 58;
-    return {10, top + double(index) * (kItemHeight + 2), kSidebarWidth - 20, kItemHeight};
-}
+    // What the control at the row's right hand end takes, and the words left beside it.
+    double right = 0;
+    if (row.toggle)
+        right = row.toggle->sizeHint().width;
+    else if (row.level)
+        right = 150 + 8 + 58;
+    else if (row.field)
+        right = std::min(230.0, inside * 0.5);
+    else if (row.less)
+        right = row.reading ? 2 * (kStepButton + kStepGap) + readingWidth(row.reading) + 18 : 0;
+    else if (row.reading)
+        right = readingWidth(row.reading) + 18;
 
-size_t SettingsView::sidebarItemAt(const ui::PointF &where) const
-{
-    if (where.x > kSidebarWidth)
-        return size_t(-1);
-    for (size_t i = 0; i < std::size(kDoors); ++i)
-        if (sidebarItemRect(i).contains(where))
-            return i;
-    return size_t(-1);
-}
+    const double words = std::max(60.0, inside - right - 14);
+    const double titleTop = row.footnote ? row.box.y + 9 : row.box.y;
+    const double titleHeight = row.footnote ? 18 : row.box.height;
+    row.title->setGeometry({row.box.x + kCardPad, titleTop, words, titleHeight});
+    if (row.footnote)
+        row.footnote->setGeometry({row.box.x + kCardPad, row.box.y + 27, words, 16});
 
-void SettingsView::pointerPress(const ui::PointerEvent &event)
-{
-    const size_t at = sidebarItemAt(event.position);
-    if (at == size_t(-1))
-        return;
-    setSection(kDoors[at].section);
-    sync();
-}
-
-void SettingsView::pointerMove(const ui::PointerEvent &event)
-{
-    const size_t at = sidebarItemAt(event.position);
-    if (at == m_hovered)
-        return;
-    m_hovered = at;
-    requestPaint();
-}
-
-void SettingsView::pointerLeave()
-{
-    m_hovered = size_t(-1);
-    requestPaint();
+    const double edge = row.box.right() - kCardPad;
+    if (row.toggle) {
+        const ui::SizeF hint = row.toggle->sizeHint();
+        row.toggle->setGeometry({edge - hint.width, row.box.y + (row.box.height - hint.height) / 2.0,
+                                 hint.width, hint.height});
+    } else if (row.level) {
+        const ui::SizeF hint = {150, row.level->sizeHint().height};
+        row.reading->setGeometry({edge - 58, row.box.y + (row.box.height - 20) / 2.0, 58, 20});
+        row.level->setGeometry({edge - 58 - 8 - hint.width,
+                                row.box.y + (row.box.height - hint.height) / 2.0, hint.width,
+                                hint.height});
+    } else if (row.field) {
+        const ui::SizeF hint = {right, row.field->sizeHint().height};
+        row.field->setGeometry({edge - hint.width, row.box.y + (row.box.height - hint.height) / 2.0,
+                                hint.width, hint.height});
+    } else if (row.less && row.more && row.reading) {
+        // Less, the number, more: the way the pair reads left to right, with the number
+        // centred between them rather than squeezed to one side.
+        const double tall = std::max(24.0, row.less->sizeHint().height);
+        const double y = row.box.y + (row.box.height - tall) / 2.0;
+        const double said = readingWidth(row.reading);
+        row.more->setGeometry({edge - kStepButton, y, kStepButton, tall});
+        row.reading->setGeometry({edge - kStepButton - kStepGap - said - 9,
+                                  row.box.y + (row.box.height - 20) / 2.0, said, 20});
+        row.less->setGeometry({row.reading->geometry().x - 9 - kStepGap - kStepButton, y,
+                               kStepButton, tall});
+    } else if (row.reading) {
+        const double said = readingWidth(row.reading);
+        row.reading->setGeometry({edge - 9 - said, row.box.y + (row.box.height - 20) / 2.0, said,
+                                  20});
+    }
 }
 
 void SettingsView::paint(ui::Painter &painter)
 {
-    const ui::Theme &theme = ui::Theme::current();
-    const bool dark = theme.darkMode;
+    // The page, and the hairline that parts the bar from the cards.
+    painter.fillRect({0, 0, geometry().width, geometry().height}, shade(SettingsColor::PageBackground));
+    painter.drawHorizontalLine(0, kHeaderHeight, geometry().width, shade(ui::ColorId::Separator));
 
-    // The two panes, and the hairline that parts them.
-    painter.fillRect({0, 0, geometry().width, geometry().height}, ink(SettingsColor::PageBackground));
-    painter.fillRect({0, 0, kSidebarWidth, geometry().height}, ink(SettingsColor::SidebarBackground));
-    painter.drawVerticalLine(kSidebarWidth, 0, geometry().height, ink(ui::ColorId::Separator));
+    // The badge is the island's own material in either appearance, because that is what the
+    // band on the screen is.
+    painter.drawSmoothRectangle(m_badge, 9, shade(SettingsColor::BrandPlate), 1,
+                                shade(SettingsColor::BrandPlateEdge));
+    drawGlyph(painter, Glyph::Island, m_badge.adjusted(6, 6, -6, -6),
+              shade(SettingsColor::BrandPlateInk), 1.8);
 
-    // The brand's plate: the island's own silhouette, on the accent, below the buttons.
-    const ui::RectF plate {kBrandInset, kHeaderHeight + 8, 34, 34};
-    painter.fillRoundedRect(plate, 9, ink(SettingsColor::BrandPlate), ui::themeCorners());
-    drawGlyph(painter, Glyph::Island, plate.adjusted(6, 6, -6, -6), ink(SettingsColor::BrandPlateInk),
-              1.9);
+    // The two pills the bar carries, and the dot that says whether an island answers.
+    painter.fillRoundedRect(m_versionPill, kPillHeight / 2.0, shade(SettingsColor::ReadingBackground),
+                            ui::themeCorners());
+    painter.fillRoundedRect(m_statusPill, kPillHeight / 2.0, shade(SettingsColor::ReadingBackground),
+                            ui::themeCorners());
+    if (m_statusPill.height > 0) {
+        const double middle = m_statusPill.y + m_statusPill.height / 2.0;
+        const double x = m_statusPill.x + 9 + 3.5;
+        const ui::Color lit = m_state.serving ? shade(SettingsColor::StatusOn)
+                                              : shade(SettingsColor::StatusIdle);
+        if (m_state.serving)
+            // The glow is the point of the dot: a light nobody can see is a state nobody
+            // reads, so it bleeds a little past itself.
+            painter.fillEllipse({x - 4, middle - 4, 15, 15}, lit.withAlpha(lit.a / 255.0 * 0.22));
+        painter.fillEllipse({x, middle - 3.5, 7, 7}, lit);
+    }
 
-    for (size_t i = 0; i < std::size(kDoors); ++i) {
-        const bool chosen = kDoors[i].section == m_section;
-        const ui::RectF box = sidebarItemRect(i);
-        if (chosen)
-            painter.fillRoundedRect(box, 8, ink(SettingsColor::SidebarItemCurrent),
-                                    ui::themeCorners());
-        else if (i == m_hovered)
-            painter.fillRoundedRect(box, 8, ink(SettingsColor::SidebarItemHovered),
-                                    ui::themeCorners());
-        drawGlyph(painter, kDoors[i].mark, {box.x + 10, box.y + (box.height - 17) / 2.0, 17, 17},
-                  chosen ? ink(ui::ColorId::HighlightedText)
-                         : (dark ? ui::Color {235, 235, 245, 200} : ui::Color {60, 60, 67, 190}),
-                  1.8);
+    const ui::RectF banner = m_banner[size_t(m_section)];
+    if (banner.height > 0) {
+        painter.drawSmoothRectangle(banner, kCardRadius, shade(SettingsColor::BannerBackground), 1,
+                                    shade(SettingsColor::BannerEdge));
+        drawPreview(painter, {banner.right() - kBannerPad - kPreviewWidth,
+                              banner.y + (banner.height - kPreviewHeight) / 2.0, kPreviewWidth,
+                              kPreviewHeight});
     }
 
     // The cards, and the hairline between each pair of rows.
-    for (size_t g = 0; g < m_groups.size(); ++g) {
-        const ui::RectF box = m_groups[g].box;
-        if (box.height <= 0)
+    for (size_t index = 0; index < m_cards.size(); ++index) {
+        const Card &card = m_cards[index];
+        if (card.section != m_section || card.box.height <= 0)
             continue;
-        painter.drawSmoothRectangle(box, kCardRadius, ink(SettingsColor::CardBackground), 1,
-                                    ink(SettingsColor::CardEdge));
-        double edge = box.y;
+        painter.drawSmoothRectangle(card.box, kCardRadius, shade(SettingsColor::CardBackground), 1,
+                                    shade(SettingsColor::CardEdge));
+        double edge = card.box.y + 14 + 16 + 10;
         bool first = true;
         for (const Row &row : m_rows) {
-            if (row.section != m_section || row.card != g)
+            if (row.card != index)
                 continue;
             if (!first)
-                painter.drawHorizontalLine(box.x + 16, edge, box.width - 16,
-                                           ink(ui::ColorId::Separator));
+                painter.drawHorizontalLine(card.box.x + kCardPad, edge,
+                                           card.box.width - 2 * kCardPad, shade(ui::ColorId::Separator));
             edge += row.box.height;
             first = false;
         }
     }
 
-    // The About page's own plate, larger than the sidebar's.
-    if (m_section == Section::About) {
-        painter.fillRoundedRect(m_aboutPlate, 20, ink(SettingsColor::BrandPlate),
+    // The pill a read-out sits in, under the label that says the number. A rail's own
+    // reading is left plain: the number belongs to the rail it was measured from.
+    for (const Row &row : m_rows) {
+        if (m_cards[row.card].section != m_section || !row.reading || row.level)
+            continue;
+        const ui::RectF box = row.reading->geometry();
+        if (box.height <= 0)
+            continue;
+        painter.fillRoundedRect({box.x - 9, box.y - 1, box.width + 18, box.height + 2},
+                                (box.height + 2) / 2.0, shade(SettingsColor::ReadingBackground),
                                 ui::themeCorners());
-        drawGlyph(painter, Glyph::Island, m_aboutPlate.adjusted(15, 15, -15, -15),
-                  ink(SettingsColor::BrandPlateInk), 2.4);
+    }
+}
+
+void SettingsView::drawPreview(ui::Painter &painter, const ui::RectF &screen)
+{
+    const IslandState &state = m_state;
+    // The picture is the island's own outline, translated into the space the banner has for
+    // it, so what the rows change is what the card shows: the ears, the corner, the eyes.
+    painter.drawSmoothRectangle(screen, 10, shade(SettingsColor::PreviewScreen), 1,
+                                shade(SettingsColor::PreviewEdge));
+
+    IslandShape shape;
+    shape.size = {bar::kInBarWidth * kPreviewScale, bar::kHeight * kPreviewScale};
+    // The same proportion and the same leave the layout uses for the band, so the picture
+    // cannot show a corner the island itself would refuse.
+    shape.radius = std::min(double(state.cornerRadius) * (bar::kInBarRadius / 22.0),
+                            shape.size.height / 2.0);
+    shape.shoulder = state.concave ? bar::kInBarShoulder * kPreviewScale : 0;
+    const double x = screen.x + (screen.width - shape.size.width) / 2.0;
+    const ui::RectF band {x, screen.y, shape.size.width, shape.size.height};
+
+    // The bar's own bottom edge carried on past the band at either side, which is what says
+    // the notch is cut out of the top edge rather than standing on top of it.
+    const ui::Color edgeLine = shade(SettingsColor::PreviewEdge);
+    const double barBottom = screen.y + band.height;
+    painter.drawHorizontalLine(screen.x + 9, barBottom, band.x - screen.x - 13, edgeLine);
+    painter.drawHorizontalLine(band.right() + 4, barBottom, screen.right() - band.right() - 13,
+                               edgeLine);
+
+    // An island that is switched off is still the shape the page describes, said faintly,
+    // because a preview that vanished at the switch would say nothing about where it went.
+    const double shown = state.enabled ? 1.0 : 0.28;
+    const ui::Color body = shade(SettingsColor::PreviewBand);
+    const ui::Color rim = shade(SettingsColor::PreviewRim);
+    painter.fillPath(islandOutline(shape).translated(band.x, band.y),
+                     body.withAlpha(body.a / 255.0 * shown));
+    painter.strokePath(islandRim(shape).translated(band.x, band.y),
+                       rim.withAlpha(rim.a / 255.0 * shown), 1.2);
+
+    if (state.eyes) {
+        const double wide = companion::kEyeWidth * kPreviewScale;
+        const double high = companion::kEyeHeight * kPreviewScale;
+        const double gap = companion::kEyeGap * kPreviewScale;
+        const double y = band.y + (band.height - high) / 2.0;
+        const ui::Color white = ui::Color::rgb(0xFFFFFF).withAlpha(0.92 * shown);
+        const double radius = companion::kEyeRadius * kPreviewScale;
+        painter.fillRoundedRect({band.x + band.width / 2.0 - gap / 2.0 - wide, y, wide, high},
+                                radius, white, ui::themeCorners());
+        painter.fillRoundedRect({band.x + band.width / 2.0 + gap / 2.0, y, wide, high}, radius,
+                                white, ui::themeCorners());
+    }
+    if (state.indicator) {
+        constexpr double dot = 4;
+        painter.fillEllipse({band.right() - 12 - dot, band.y + (band.height - dot) / 2.0, dot, dot},
+                            ink::kGreen.withAlpha(0.86 * shown));
     }
 }
 
